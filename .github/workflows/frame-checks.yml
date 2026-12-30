@@ -24,7 +24,7 @@ jobs:
         run: |
           if (-not [Environment]::UserInteractive) { exit 0 }
           mkdir baseline/tests
-          git show 6b9382a54a52bf62507bcd33290f25bb2bc3a0e6:aero7-ultimate.wh.cpp | Set-Content baseline/aero7-ultimate.wh.cpp
+          git show 6b9382a1f1a175c782d579407ec8c15aea17f8bb:aero7-ultimate.wh.cpp | Set-Content baseline/aero7-ultimate.wh.cpp
           Copy-Item tests/win32.cpp baseline/tests/
           g++ -std=c++20 -static baseline/tests/win32.cpp -ldwmapi -luser32 -lgdi32 -o old.exe
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
