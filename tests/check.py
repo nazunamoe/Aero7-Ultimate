@@ -137,6 +137,27 @@ int main(){
         assert(!layout.heat[0] && layout.pressed==-1);
     }
     assert(Halo(20,15,10,120,30,100)>0 && !Halo(200,15,10,120,30,100));
+    for (int dpi : {96,120,144,192}) {
+        Buttons native{};
+        native.boxes[0]={488,0,534,30};
+        Compact group{};
+        assert(group.Build(native,dpi,30*dpi/96,534,false));
+        assert(group.keys.At(0,0)==0 && group.keys.At(group.width-1,0)==-1);
+        assert(group.keys.At(0,group.height)==-1);
+        assert(group.keys.boxes[0].right==(47*dpi+48)/96);
+        native.boxes[1]={442,0,488,30};
+        native.boxes[2]={396,0,442,30};
+        assert(group.Build(native,dpi,30*dpi/96,534,true));
+        for(int x=0;x<group.width;++x) for(int y=0;y<group.height;++y) {
+            int id=group.keys.At(x,y);
+            assert(id>=0 && id<3);
+            auto r=group.keys.boxes[id];
+            for (int heat : {0,100}) {
+                DWORD p=ClassicPixel(x-r.left,y,r.right-r.left,r.bottom,id,true,true,heat,false);
+                for(int shift:{0,8,16}) assert(((p>>shift)&255)<=(p>>24));
+            }
+        }
+    }
     auto before=values;
     useGlass=true;
     pid=2;Visit(1,0);pid=1;

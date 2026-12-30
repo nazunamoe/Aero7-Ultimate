@@ -45,6 +45,7 @@ static BOOL CALLBACK CountLayer(HWND hwnd, LPARAM data) {
     return TRUE;
 }
 static bool HasLayers(DWORD tid, int expected) {
+    expected*=2;
     Counts counts{tid, 0};
     EnumWindows(CountLayer, reinterpret_cast<LPARAM>(&counts));
     wprintf(L"Visible layers %d, expected %d\n", counts.visible, expected);
@@ -76,6 +77,27 @@ static bool CheckButtons(HWND target, int expected) {
         }
     }
     return true;
+}
+
+static bool CheckStrip(HWND dialog,DWORD tid) {
+    HWND layer=GetWindow(dialog,GW_HWNDPREV);
+    HWND strip=GetWindow(layer,GW_HWNDPREV);
+    if (!strip || GetWindowThreadProcessId(strip,nullptr)!=tid ||
+        GetWindowLongPtrW(strip,GWLP_WNDPROC)!=reinterpret_cast<LONG_PTR>(Strip::Proc))
+        return false;
+    RECT r{};
+    GetWindowRect(strip,&r);
+    int width=r.right-r.left;
+    wprintf(L"Compact close strip width %d\n",width);
+    if (width<47) return false;
+    PostMessageW(strip,WM_LBUTTONDOWN,MK_LBUTTON,MAKELPARAM(width/2,8));
+    PostMessageW(strip,WM_LBUTTONUP,0,MAKELPARAM(-10,8));
+    Pump(180);
+    if (!IsWindow(dialog)) return false;
+    PostMessageW(strip,WM_LBUTTONDOWN,MK_LBUTTON,MAKELPARAM(width/2,8));
+    PostMessageW(strip,WM_LBUTTONUP,0,MAKELPARAM(width/2,8));
+    Pump(700);
+    return !IsWindow(dialog);
 }
 
 int main(int argc, char **) {
@@ -123,13 +145,15 @@ int main(int argc, char **) {
     ok &= HasLayers(tid, 2);
     if (argc > 1)
         Pump(10000);
+    ok &= CheckStrip(b,tid);
+    ok &= HasLayers(tid,1);
     Wh_ModUninit();
     ok &= HasLayers(tid, 0);
     for (auto window : {a, b})
         ok &= !GetPropW(window, L"Aero7Ultimate.Mode");
     if (SUCCEEDED(original))
         ok &= SUCCEEDED(DwmGetWindowAttribute(a, 38, &after, sizeof(after))) && before == after;
-    DestroyWindow(b);
+    if (IsWindow(b)) DestroyWindow(b);
     DestroyWindow(a);
     return ok ? 0 : 4;
 }

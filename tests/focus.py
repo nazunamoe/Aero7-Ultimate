@@ -4,7 +4,13 @@ import subprocess
 import tempfile
 
 src = (Path(__file__).resolve().parents[1] / "aero7-ultimate.wh.cpp").read_text()
-logic = src[src.index("bool CanDecorate"):src.index("using Layers")]
+logic = src[src.index("bool CanDecorate"):src.index("bool compactMode")] + r"""
+struct Strip {
+    bool Configure(HWND,Buttons,int,int,int,bool){return false;}
+    bool Sync(HWND,RECT,int,bool){return true;}
+    void Hide(){}
+};
+""" + src[src.index("struct Reflection"):src.index("using Layers")]
 mock = r"""
 #include <cassert>
 #include <cstdint>
