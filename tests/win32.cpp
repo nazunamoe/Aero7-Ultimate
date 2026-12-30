@@ -51,6 +51,33 @@ static bool HasLayers(DWORD tid, int expected) {
     return counts.visible == expected;
 }
 
+static bool CheckButtons(HWND target, int expected) {
+    RECT frame{};
+    POINT client{};
+    if (FAILED(DwmGetWindowAttribute(target, DWMWA_EXTENDED_FRAME_BOUNDS,
+                                     &frame, sizeof(frame))) || !ClientToScreen(target,&client))
+        return false;
+    POINT origin{frame.left+1,frame.top+1};
+    auto buttons=ReadButtons(target,origin,frame.right-frame.left-2,client.y-origin.y);
+    int codes[]={HTCLOSE, HTMAXBUTTON, HTMINBUTTON};
+    for (int i=0; i<3; ++i) {
+        RECT r=buttons.boxes[i];
+        wprintf(L"Control %d bounds %ld,%ld to %ld,%ld\n",i,r.left,r.top,r.right,r.bottom);
+        if (i>=expected) {
+            if (r.right) return false;
+            continue;
+        }
+        if (!r.right) return false;
+        int y=origin.y+(r.top+r.bottom)/2;
+        for (int x=r.left-1; x<=r.right; ++x) {
+            LRESULT hit=SendMessageW(target, WM_NCHITTEST, 0, MAKELPARAM(origin.x+x,y));
+            if (x==r.right && origin.x+x>=frame.right-1) continue;
+            if ((hit==codes[i]) != (x>=r.left && x<r.right)) return false;
+        }
+    }
+    return true;
+}
+
 int main(int argc, char **) {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     WNDCLASSW wc{};
@@ -83,10 +110,13 @@ int main(int argc, char **) {
             ok &= style == 3;
         ok &= ULONG_PTR(GetPropW(window, L"Aero7Ultimate.Mode")) == 1;
     }
+    ok &= CheckButtons(a,3);
+    ok &= CheckButtons(b,1);
     ShowWindow(b, SW_HIDE);
     ShowWindow(a, SW_MAXIMIZE);
     Pump(900);
     ok &= HasLayers(tid, 1);
+    ok &= CheckButtons(a,3);
     ShowWindow(a, SW_RESTORE);
     ShowWindow(b, SW_SHOW);
     Pump(900);
