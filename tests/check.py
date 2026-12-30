@@ -4,7 +4,7 @@ import subprocess
 import tempfile
 
 src = (Path(__file__).resolve().parents[1] / "aero7-ultimate.wh.cpp").read_text()
-callback = src[src.index("bool useGlass;"):src.index("bool PaintGlass")]
+callback = src[src.index("bool useGlass;"):src.index("bool titleGlow")]
 mock = r"""
 #include <cassert>
 #include <map>
@@ -113,6 +113,30 @@ int main(){
     assert(inset.left==502 && inset.right==532 && inset.top==2 && inset.bottom==29);
     assert(!CloseBounds(534,30,[](int,int){return false;}).right);
     assert(!CloseBounds(534,30,[](int,int){return true;}).right);
+    for (int scale : {1,2,3}) {
+        int w=534*scale, h=30*scale;
+        auto layout=MeasureButtons(w,h,[&](int x,int y) {
+            int index=(w-1-x)/(46*scale);
+            return index<3 ? index : -1;
+        });
+        for (int i=0;i<3;++i) {
+            assert(layout.boxes[i].left==w-(i+1)*46*scale);
+            assert(layout.At(w-1-i*46*scale,0)==i);
+            assert(layout.At(w-1-i*46*scale,h)==-1);
+        }
+        assert(layout.At(w-139*scale,h/2)==-1);
+        for(int i=0;i<5;++i) layout.Animate(0,false);
+        assert(layout.heat[0]==100 && layout.heat[1]==0);
+        assert(layout.Animate(0,true) && layout.pressed==0);
+        auto pixels=new DWORD[w*h]();
+        ShadeButtons(pixels,w,h,layout,true);
+        for(int i=0;i<w*h;++i) for(int shift:{0,8,16})
+            assert(((pixels[i]>>shift)&255)<=(pixels[i]>>24));
+        delete[] pixels;
+        for(int i=0;i<10;++i) layout.Animate(-1,false);
+        assert(!layout.heat[0] && layout.pressed==-1);
+    }
+    assert(Halo(20,15,10,120,30,100)>0 && !Halo(200,15,10,120,30,100));
     auto before=values;
     useGlass=true;
     pid=2;Visit(1,0);pid=1;

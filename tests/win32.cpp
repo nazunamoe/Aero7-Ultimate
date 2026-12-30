@@ -1,0 +1,105 @@
+// Native integration test: compile as a console EXE on a Windows desktop.
+// Replace only the Windhawk host calls. All window, DWM and GDI calls are real.
+#define NOMINMAX
+#include <windows.h>
+#include <cstdio>
+#include <cwchar>
+
+static void Wh_Log(const wchar_t *message, ...) {
+    va_list args;
+    va_start(args, message);
+    vwprintf(message, args);
+    va_end(args);
+    wprintf(L"\n");
+}
+static int Wh_GetIntSetting(const wchar_t *key) {
+    if (!wcscmp(key, L"reflection"))
+        return 80;
+    if (!wcscmp(key, L"borderWidth"))
+        return 7;
+    return 1;
+}
+#include "../aero7-ultimate.wh.cpp"
+
+static void Pump(int ms) {
+    auto until = GetTickCount64() + ms;
+    do {
+        MSG msg{};
+        while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+        Sleep(5);
+    } while (GetTickCount64() < until);
+}
+
+struct Counts {
+    DWORD tid;
+    int visible;
+};
+static BOOL CALLBACK CountLayer(HWND hwnd, LPARAM data) {
+    auto &c = *reinterpret_cast<Counts *>(data);
+    if (GetWindowThreadProcessId(hwnd, nullptr) == c.tid && IsWindowVisible(hwnd) &&
+        (GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & WS_EX_LAYERED))
+        ++c.visible;
+    return TRUE;
+}
+static bool HasLayers(DWORD tid, int expected) {
+    Counts counts{tid, 0};
+    EnumWindows(CountLayer, reinterpret_cast<LPARAM>(&counts));
+    wprintf(L"Visible layers %d, expected %d\n", counts.visible, expected);
+    return counts.visible == expected;
+}
+
+int main(int argc, char **) {
+    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    WNDCLASSW wc{};
+    wc.hInstance = GetModuleHandleW(nullptr);
+    wc.lpszClassName = L"Aero7WindowTest";
+    wc.lpfnWndProc = DefWindowProcW;
+    wc.hbrBackground = GetSysColorBrush(COLOR_WINDOW);
+    wc.hCursor = LoadCursorW(nullptr, MAKEINTRESOURCEW(32512));
+    if (!RegisterClassW(&wc))
+        return 1;
+    auto create = [&](int x, DWORD style) {
+        return CreateWindowExW(0, wc.lpszClassName, L"Aero7 test", style | WS_VISIBLE, x, 80, 470,
+                               300, nullptr, nullptr, wc.hInstance, nullptr);
+    };
+    HWND a = create(50, WS_OVERLAPPEDWINDOW);
+    HWND b = create(370, WS_CAPTION | WS_SYSMENU);
+    if (!a || !b)
+        return 2;
+    DWORD before = 0, after = 0;
+    HRESULT original = DwmGetWindowAttribute(a, 38, &before, sizeof(before));
+    if (!Wh_ModInit())
+        return 3;
+    DWORD tid = GetThreadId(worker);
+    Pump(1600);
+    bool ok = HasLayers(tid, 2);
+    for (auto window : {a, b}) {
+        DWORD style = 0;
+        HRESULT hr = DwmGetWindowAttribute(window, 38, &style, sizeof(style));
+        if (SUCCEEDED(hr))
+            ok &= style == 3;
+        ok &= ULONG_PTR(GetPropW(window, L"Aero7Ultimate.Mode")) == 1;
+    }
+    ShowWindow(b, SW_HIDE);
+    ShowWindow(a, SW_MAXIMIZE);
+    Pump(900);
+    ok &= HasLayers(tid, 1);
+    ShowWindow(a, SW_RESTORE);
+    ShowWindow(b, SW_SHOW);
+    Pump(900);
+    ok &= HasLayers(tid, 2);
+    if (argc > 1)
+        Pump(10000);
+    Wh_ModUninit();
+    ok &= HasLayers(tid, 0);
+    for (auto window : {a, b})
+        ok &= !GetPropW(window, L"Aero7Ultimate.Mode");
+    if (SUCCEEDED(original))
+        ok &= SUCCEEDED(DwmGetWindowAttribute(a, 38, &after, sizeof(after))) && before == after;
+    DestroyWindow(b);
+    DestroyWindow(a);
+    return ok ? 0 : 4;
+}

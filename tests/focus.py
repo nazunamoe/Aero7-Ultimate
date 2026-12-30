@@ -4,7 +4,7 @@ import subprocess
 import tempfile
 
 src = (Path(__file__).resolve().parents[1] / "aero7-ultimate.wh.cpp").read_text()
-logic = src[src.index("bool CanDecorate"):src.index("DWORD WINAPI Watch")]
+logic = src[src.index("bool CanDecorate"):src.index("using Layers")]
 mock = r"""
 #include <cassert>
 #include <cstdint>
@@ -41,7 +41,23 @@ bool ClientToScreen(HWND,POINT* p){p->y=41;return true;}
 bool IsZoomed(HWND){return false;}
 int GetDpiForWindow(HWND){return 96;}
 int MulDiv(int x,int a,int b){return x*a/b;}
-bool PaintGlass(HWND,HWND,POINT,int,int,int,int){++paints;return true;}
+using LONG_PTR=long;
+int SM_CYMENU=4,SM_CYCAPTION=0,SM_CYFRAME=1,SM_CXPADDEDBORDER=2,GWL_STYLE=3,VK_LBUTTON=1;
+bool closeBevel=true,titleGlow=true,insetFrame=true,animateButtons=true;
+int GetSystemMetricsForDpi(int,int){return 10;}
+int GetMenu(HWND){return 0;}
+int foreground=2;
+HWND GetForegroundWindow(){return foreground;}
+bool GetCursorPos(POINT*){return false;}
+int GetAsyncKeyState(int){return 0;}
+HWND WindowFromPoint(POINT){return 0;}
+struct Buttons {
+    RECT boxes[3]{};
+    int At(int,int){return -1;}
+    bool Animate(int,bool){return false;}
+};
+Buttons ReadButtons(HWND,POINT,int,int){return {};}
+bool PaintGlass(HWND,HWND,POINT,int,int,int,int,const Buttons&,bool){++paints;return true;}
 HWND GetWindow(HWND w,int){assert(w==1);return above;}
 bool SetWindowPos(HWND w,HWND after,int,int,int,int,UINT flags){
     assert(w==3 && after==above && (flags&SWP_NOACTIVATE));
@@ -51,13 +67,13 @@ bool SetWindowPos(HWND w,HWND after,int,int,int,int,UINT flags){
 checks = r"""
 int main(){
     Reflection fx;
-    auto data=reinterpret_cast<LPARAM>(&fx.target);
-    assert(FindDialog(2,data) && !fx.target);
-    assert(!FindDialog(1,data) && fx.target==1);
+    fx.target=1;
+    assert(!CanDecorate(2));
+    assert(CanDecorate(1));
     assert(fx.Update() && placements==1); // another app above winver
     assert(fx.Update() && placements==1);
-    above=0; assert(fx.Update()); // brought to front
-    above=2; assert(fx.Update() && placements==3 && paints==1);
+    foreground=1; above=0; assert(fx.Update()); // brought to front
+    foreground=2; above=2; assert(fx.Update() && placements==3 && paints==3);
     minimized=true; assert(!fx.Update()); minimized=false;
     hidden=true; assert(!fx.Update()); hidden=false;
     cloaked=true; assert(!fx.Update()); cloaked=false;
