@@ -2,7 +2,7 @@
 // @id              aero7-ultimate
 // @name            Aero7 Ultimate
 // @description     Acrylic title bar for Windows 11 22H2+ (winver preview)
-// @version         0.2.3
+// @version         0.2.4
 // @github          https://github.com/nazunamoe/Aero7-Ultimate
 // @include         winver.exe
 // @compilerOptions -ldwmapi -luser32 -lgdi32
@@ -14,10 +14,14 @@
   $name: Acrylic title bar
   $name:ko-KR: 아크릴 제목 표시줄
   $description: Disable to use a solid gray caption.
+- borderWidth: 7
+  $name: Glass border width (0-16)
+  $name:ko-KR: 유리 테두리 두께 (0-16)
+  $description: Set to 0 to keep only the native border.
 - reflection: 80
   $name: Glass reflection (0-100)
   $name:ko-KR: 유리 반사광 (0-100)
-  $description: Set to 0 for plain Acrylic.
+  $description: Set to 0 to hide caption highlights.
 */
 // ==/WindhawkModSettings==
 
@@ -142,7 +146,36 @@ DWORD GlassPixel(int x, int y, int w, int h, int power) {
     return alpha * 0x01010101u;
 }
 
-bool PaintGlass(HWND layer, POINT pos, int w, int h) {
+int borderWidth;
+
+// The extra frame lives outside DWMWA_EXTENDED_FRAME_BOUNDS. The transparent
+// center leaves both native content and input handling untouched.
+DWORD FramePixel(int x, int y, int w, int h, int side, int top, int title, int power) {
+    int dx = x < w-1-x ? x : w-1-x;
+    if (dx >= side && y >= top && y < h-side) {
+        if (power && y > top && y <= top+title && dx > side)
+            return GlassPixel(x-side-1, y-top-1, w-2*side-2, title, power);
+        return 0;
+    }
+    int dy = y < h-1-y ? y : h-1-y;
+    int radius = side + title/5;
+    if (dx < radius && dy < radius) {
+        int a = radius-dx, b = radius-dy;
+        int square = a*a+b*b;
+        if (square > radius*radius) return 0;
+        if (square > (radius-1)*(radius-1)) return 0xB0222222;
+        if (square > (radius-2)*(radius-2)) return 0xBCBCBCBC;
+    }
+    int d = dx < dy ? dx : dy;
+    if (!d) return 0xB0222222;
+    if (d == 1) return 0xC8C8C8C8;
+    if (dx == side-1 || y == h-side || y == top-1) return 0x88888888;
+    // Neutral smoked glass with a soft inner bevel.
+    int shade = 110 + 75*d/side + 35*(h-y)/h;
+    return 0x78000000u | DWORD(shade*120/255)*0x010101u;
+}
+
+bool PaintGlass(HWND layer, POINT pos, int w, int h, int side, int top, int title) {
     BITMAPINFO info{};
     info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
     info.bmiHeader.biWidth = w;
@@ -159,7 +192,7 @@ bool PaintGlass(HWND layer, POINT pos, int w, int h) {
         auto pixels = static_cast<DWORD*>(bits);
         for (int y = 0; y < h; ++y)
             for (int x = 0; x < w; ++x)
-                pixels[y*w+x] = GlassPixel(x, y, w, h, intensity);
+                pixels[y*w+x] = FramePixel(x, y, w, h, side, top, title, intensity);
         POINT origin{};
         SIZE size{w,h};
         BLENDFUNCTION blend{AC_SRC_OVER,0,255,AC_SRC_ALPHA};
@@ -176,7 +209,7 @@ bool PaintGlass(HWND layer, POINT pos, int w, int h) {
 // message queue and out of the topmost band.
 struct Reflection {
     HWND layer{};
-    int width{}, height{};
+    int width{}, height{}, inset{}, captionHeight{};
     POINT last{};
     bool Update() {
         HWND target = GetForegroundWindow();
@@ -190,17 +223,25 @@ struct Reflection {
         if (FAILED(DwmGetWindowAttribute(target, DWMWA_EXTENDED_FRAME_BOUNDS,
                                          &frame, sizeof(frame))) ||
             !ClientToScreen(target, &client)) return false;
-        POINT pos{frame.left+1, frame.top+1};
-        int w = frame.right-pos.x-1, h = client.y-pos.y;
-        if (w < 64 || w > 16384 || h < 8 || h > 256) return false;
+        int title = client.y-frame.top-1;
+        if (title < 8 || title > 256 || frame.right-frame.left < 66) return false;
+        int side = IsZoomed(target) ? 0 : MulDiv(borderWidth, GetDpiForWindow(target), 96);
+        int top = (side+2)/3;
+        POINT pos{frame.left-side, frame.top-top};
+        int w = frame.right-frame.left+2*side;
+        int h = side ? frame.bottom-frame.top+top+side : title+2;
+        if (h <= title+top+side || w > 16384 || h > 16384 ||
+            w*h > 8388608 || (!side && !intensity)) return false;
         if (!layer) {
             layer = CreateWindowExW(WS_EX_LAYERED | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT |
                                     WS_EX_TOOLWINDOW, L"STATIC", L"", WS_POPUP,
                                     0,0,0,0,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
             if (!layer) return false;
         }
-        if (width != w || height != h) {
-            if (!PaintGlass(layer, pos, w, h)) return false;
+        if (width != w || height != h || inset != side || captionHeight != title) {
+            if (!PaintGlass(layer, pos, w, h, side, top, title)) return false;
+            inset = side;
+            captionHeight = title;
             width = w;
             height = h;
             last = pos;
@@ -232,7 +273,7 @@ DWORD WINAPI Watch(void*) {
             EnumWindows(Visit, FALSE);
             nextScan = now + 500;
         }
-        bool visible = useGlass && intensity && effect.Update();
+        bool visible = useGlass && (intensity || borderWidth) && effect.Update();
         if (!visible && effect.layer && IsWindowVisible(effect.layer))
             ShowWindow(effect.layer, SW_HIDE);
         MsgWaitForMultipleObjects(1, &stopEvent, FALSE, visible ? 16 : 150, QS_ALLINPUT);
@@ -243,8 +284,11 @@ DWORD WINAPI Watch(void*) {
 }
 
 BOOL Wh_ModInit() {
-    Wh_Log(L"Aero7 0.2.3 init pid=%lu", GetCurrentProcessId());
+    Wh_Log(L"Aero7 0.2.4 init pid=%lu", GetCurrentProcessId());
     useGlass = Wh_GetIntSetting(L"glass") != 0;
+    borderWidth = Wh_GetIntSetting(L"borderWidth");
+    if (borderWidth < 0) borderWidth = 0;
+    if (borderWidth > 16) borderWidth = 16;
     intensity = Wh_GetIntSetting(L"reflection");
     if (intensity < 0) intensity = 0;
     if (intensity > 100) intensity = 100;

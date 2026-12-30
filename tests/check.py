@@ -73,6 +73,21 @@ int main(){
             }
         }
     }
+    for (int side : {0, 1, 7, 11, 14, 16, 32}) {
+        int top=(side+2)/3, w=536+2*side, h=472+top+side;
+        for (int y=0; y<h; ++y) for (int x=0; x<w; ++x) {
+            DWORD p=FramePixel(x,y,w,h,side,top,30,0);
+            if (x>=side && x<w-side && y>=top && y<h-side) {
+                assert(!p);
+                if (y>=top+31) assert(!FramePixel(x,y,w,h,side,top,30,80));
+            }
+            if ((y==h/2 && (x<side || x>=w-side)) ||
+                (x==w/2 && (y<top || y>=h-side))) assert(p);
+            assert(p==FramePixel(w-1-x,y,w,h,side,top,30,0));
+            assert((p&255)==((p>>8)&255) && (p&255)==((p>>16)&255));
+            assert((p&255)<=(p>>24));
+        }
+    }
     auto before=values;
     useGlass=true;
     pid=2;Visit(1,0);pid=1;
