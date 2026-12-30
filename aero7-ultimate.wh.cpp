@@ -2,7 +2,7 @@
 // @id              aero7-ultimate
 // @name            Aero7 Ultimate
 // @description     Acrylic title bar for Windows 11 22H2+ (winver preview)
-// @version         0.2.5
+// @version         0.2.6
 // @github          https://github.com/nazunamoe/Aero7-Ultimate
 // @include         winver.exe
 // @compilerOptions -ldwmapi -luser32 -lgdi32
@@ -14,6 +14,9 @@
   $name: Acrylic title bar
   $name:ko-KR: 아크릴 제목 표시줄
   $description: Disable to use a solid gray caption.
+- closeBevel: true
+  $name: Glass close button
+  $name:ko-KR: 닫기 버튼 유리 윤곽선
 - borderWidth: 7
   $name: Glass border width (0-10)
   $name:ko-KR: 유리 테두리 두께 (0-10)
@@ -147,6 +150,28 @@ DWORD GlassPixel(int x, int y, int w, int h, int power) {
 }
 
 int borderWidth;
+bool closeBevel;
+
+// Add only a translucent rim and gloss. Windows still draws the glyph,
+// handles hover/press, and owns the entire hit target.
+DWORD ButtonPixel(int x, int y, int width, int height, DWORD underneath) {
+    if (x < 0 || x >= width || y < 0 || y >= height) return underneath;
+    int edge = x < width-1-x ? x : width-1-x;
+    int bottom = height-1-y;
+    int radius = height/6;
+    int depth = edge < bottom ? edge : bottom;
+    if (edge < radius && bottom < radius) {
+        int a = radius-edge, b = radius-bottom;
+        int dist = a*a + b*b;
+        if (dist > radius*radius) return underneath;
+        depth = dist > (radius-1)*(radius-1) ? 0 : 1;
+    }
+    if (!depth) return 0x920F0F0F;
+    if (depth == 1 || !y) return 0x98989898;
+    if (y < height*2/5) return DWORD(70-120*y/height)*0x01010101u;
+    return 0x18040404;
+}
+
 
 // Stay inside the visible winver rectangle. The caption is the upper rail;
 // the inset line below it joins the left, right and bottom bevels.
@@ -160,19 +185,19 @@ DWORD FramePixel(int x, int y, int w, int h, int side, int title, int power) {
     if (!side) return 0;
     int d = dx < bottom ? dx : bottom;
     if (d >= side)
-        return y == title ? 0x66202020 : 0;
+        return y == title ? 0x93151515 : 0;
     int radius = title/4;
     if (dx < radius && bottom < radius) {
         int a = radius-dx, b = radius-bottom;
         if (a*a+b*b > radius*radius) return 0;
     }
-    if (d == side-1) return 0x66202020;
+    if (d == side-1) return 0x93151515;
     if (d == 0 || d == side-2) return 0xCBCBCBCB;
     int shade = 136 + 48*d/side + 18*(h-y)/h;
-    return 0x99000000u | DWORD(shade*153/255)*0x010101u;
+    return 0x71000000u | DWORD(shade*113/255)*0x010101u;
 }
 
-bool PaintGlass(HWND layer, POINT pos, int w, int h, int side, int title) {
+bool PaintGlass(HWND target, HWND layer, POINT pos, int w, int h, int side, int title) {
     BITMAPINFO info{};
     info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
     info.bmiHeader.biWidth = w;
@@ -190,6 +215,25 @@ bool PaintGlass(HWND layer, POINT pos, int w, int h, int side, int title) {
         for (int y = 0; y < h; ++y)
             for (int x = 0; x < w; ++x)
                 pixels[y*w+x] = FramePixel(x, y, w, h, side, title, intensity);
+        if (closeBevel && title >= 16 && w > 4*title &&
+            !(GetWindowLongPtrW(target, GWL_STYLE) & (WS_MINIMIZEBOX | WS_MAXIMIZEBOX)) &&
+            !(GetWindowLongPtrW(target, GWL_EXSTYLE) & WS_EX_LAYOUTRTL)) {
+            RECT buttons{}, bounds{};
+            if (GetWindowRect(target, &bounds) &&
+                SUCCEEDED(DwmGetWindowAttribute(target, DWMWA_CAPTION_BUTTON_BOUNDS,
+                                                 &buttons, sizeof(buttons)))) {
+                int left = bounds.left + buttons.left - pos.x + 1;
+                int right = bounds.left + buttons.right - pos.x - 2;
+                int bh = title*4/5;
+                if (left > w/2 && right <= w && right-left >= title*2/3) {
+                    for (int y=0; y<bh; ++y)
+                        for (int x=left; x<right; ++x) {
+                            DWORD& px = pixels[y*w+x];
+                            px = ButtonPixel(x-left, y, right-left, bh, px);
+                        }
+                }
+            }
+        }
         POINT origin{};
         SIZE size{w,h};
         BLENDFUNCTION blend{AC_SRC_OVER,0,255,AC_SRC_ALPHA};
@@ -202,19 +246,30 @@ bool PaintGlass(HWND layer, POINT pos, int w, int h, int side, int title) {
     return ok;
 }
 
-// Only decorate the active winver dialog. Keep the layer on the worker's
-// message queue and out of the topmost band.
+// A winver process normally has one dialog. Discover it even when the
+// process starts in the background. Never follow focus into another app.
+bool CanDecorate(HWND window) {
+    DWORD pid = 0, cloaked = 0;
+    if (!window || !GetWindowThreadProcessId(window, &pid) ||
+        pid != GetCurrentProcessId() || !IsWindowVisible(window) || IsIconic(window) ||
+        ULONG_PTR(GetPropW(window, L"Aero7Ultimate.Mode")) != 1 ||
+        (GetWindowLongPtrW(window, GWL_EXSTYLE) & WS_EX_TOPMOST)) return false;
+    return SUCCEEDED(DwmGetWindowAttribute(window, DWMWA_CLOAKED,
+                                            &cloaked, sizeof(cloaked))) && !cloaked;
+}
+
+BOOL CALLBACK FindDialog(HWND window, LPARAM data) {
+    if (!CanDecorate(window)) return TRUE;
+    *reinterpret_cast<HWND*>(data) = window;
+    return FALSE;
+}
+
 struct Reflection {
-    HWND layer{};
+    HWND layer{}, target{}, paintedTarget{};
     int width{}, height{}, inset{}, captionHeight{};
     POINT last{};
     bool Update() {
-        HWND target = GetForegroundWindow();
-        DWORD pid = 0;
-        if (!target || !GetWindowThreadProcessId(target, &pid) ||
-            pid != GetCurrentProcessId() || IsIconic(target) || !IsWindowVisible(target) ||
-            ULONG_PTR(GetPropW(target, L"Aero7Ultimate.Mode")) != 1 ||
-            (GetWindowLongPtrW(target, GWL_EXSTYLE) & WS_EX_TOPMOST)) return false;
+        if (!CanDecorate(target)) return false;
         RECT frame{};
         POINT client{};
         if (FAILED(DwmGetWindowAttribute(target, DWMWA_EXTENDED_FRAME_BOUNDS,
@@ -234,8 +289,9 @@ struct Reflection {
                                     0,0,0,0,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
             if (!layer) return false;
         }
-        if (width != w || height != h || inset != side || captionHeight != title) {
-            if (!PaintGlass(layer, pos, w, h, side, title)) return false;
+        if (target != paintedTarget || width != w || height != h || inset != side || captionHeight != title) {
+            if (!PaintGlass(target, layer, pos, w, h, side, title)) return false;
+            paintedTarget = target;
             inset = side;
             captionHeight = title;
             width = w;
@@ -243,16 +299,18 @@ struct Reflection {
             last = pos;
             Wh_Log(L"Aero7 inset %dx%d border=%d intensity=%d", w, h, side, intensity);
         }
+        // Insert immediately above the dialog, below any overlapping apps.
         HWND above = GetWindow(target, GW_HWNDPREV);
         if (above == layer && IsWindowVisible(layer) && last.x == pos.x && last.y == pos.y)
             return true;
         if (above && (GetWindowLongPtrW(above, GWL_EXSTYLE) & WS_EX_TOPMOST))
             above = HWND_TOP;
+        if (!above && !CanDecorate(target)) return false;
         UINT flags = SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_NOSIZE;
         if (above == layer) flags |= SWP_NOZORDER;
         if (!SetWindowPos(layer, above, pos.x, pos.y, 0, 0, flags)) return false;
         last = pos;
-        return true;
+        return GetWindow(target, GW_HWNDPREV) == layer;
     }
 };
 
@@ -267,6 +325,10 @@ DWORD WINAPI Watch(void*) {
         ULONGLONG now = GetTickCount64();
         if (now >= nextScan) {
             EnumWindows(Visit, FALSE);
+            if (useGlass && (intensity || borderWidth)) {
+                effect.target = nullptr;
+                EnumWindows(FindDialog, reinterpret_cast<LPARAM>(&effect.target));
+            }
             nextScan = now + 500;
         }
         bool visible = useGlass && (intensity || borderWidth) && effect.Update();
@@ -280,8 +342,9 @@ DWORD WINAPI Watch(void*) {
 }
 
 BOOL Wh_ModInit() {
-    Wh_Log(L"Aero7 0.2.5 init pid=%lu", GetCurrentProcessId());
+    Wh_Log(L"Aero7 0.2.6 init pid=%lu", GetCurrentProcessId());
     useGlass = Wh_GetIntSetting(L"glass") != 0;
+    closeBevel = Wh_GetIntSetting(L"closeBevel") != 0;
     borderWidth = Wh_GetIntSetting(L"borderWidth");
     if (borderWidth < 0) borderWidth = 0;
     if (borderWidth > 10) borderWidth = 10;

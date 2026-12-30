@@ -87,6 +87,12 @@ int main(){
             assert((p&255)<=(p>>24));
         }
     }
+    for (int y=0;y<24;++y) for (int x=0;x<44;++x) {
+        DWORD p=ButtonPixel(x,y,44,24,0);
+        assert((p>>24)<255 && (p&255)<=(p>>24));
+        assert((p&255)==((p>>8)&255) && (p&255)==((p>>16)&255));
+        assert(p==ButtonPixel(43-x,y,44,24,0));
+    }
     auto before=values;
     useGlass=true;
     pid=2;Visit(1,0);pid=1;
