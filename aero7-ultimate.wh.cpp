@@ -2,7 +2,7 @@
 // @id              aero7-ultimate
 // @name            Aero7 Ultimate
 // @description     Acrylic title bar for Windows 11 22H2+ (winver preview)
-// @version         0.2.6
+// @version         0.2.7
 // @github          https://github.com/nazunamoe/Aero7-Ultimate
 // @include         winver.exe
 // @compilerOptions -ldwmapi -luser32 -lgdi32
@@ -197,6 +197,29 @@ DWORD FramePixel(int x, int y, int w, int h, int side, int title, int power) {
     return 0x71000000u | DWORD(shade*113/255)*0x010101u;
 }
 
+// DWMWA_CAPTION_BUTTON_BOUNDS can include unused space on a dialog.
+// Probe the native HTCLOSE region on layout changes only, in screen pixels.
+template<typename Hit>
+RECT CloseBounds(int w, int h, Hit hit) {
+    if (h < 16 || w <= 4*h) return {};
+    const int cx = w-h/2, cy = h/2;
+    if (!hit(cx,cy)) return {};
+    auto lastInside = [&](int inside, int outside, bool horizontal) {
+        while (outside-inside > 1 || inside-outside > 1) {
+            int mid = (inside+outside)/2;
+            if (horizontal ? hit(mid,cy) : hit(cx,mid)) inside = mid;
+            else outside = mid;
+        }
+        return inside;
+    };
+    RECT result{lastInside(cx,w-3*h-1,true), lastInside(cy,-1,false),
+                lastInside(cx,w,true)+1, lastInside(cy,h,false)+1};
+    int width = result.right-result.left;
+    if (width < h/2 || width > 2*h || result.bottom-result.top < h/2)
+        return {};
+    return result;
+}
+
 bool PaintGlass(HWND target, HWND layer, POINT pos, int w, int h, int side, int title) {
     BITMAPINFO info{};
     info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
@@ -218,20 +241,33 @@ bool PaintGlass(HWND target, HWND layer, POINT pos, int w, int h, int side, int 
         if (closeBevel && title >= 16 && w > 4*title &&
             !(GetWindowLongPtrW(target, GWL_STYLE) & (WS_MINIMIZEBOX | WS_MAXIMIZEBOX)) &&
             !(GetWindowLongPtrW(target, GWL_EXSTYLE) & WS_EX_LAYOUTRTL)) {
-            RECT buttons{}, bounds{};
-            if (GetWindowRect(target, &bounds) &&
-                SUCCEEDED(DwmGetWindowAttribute(target, DWMWA_CAPTION_BUTTON_BOUNDS,
-                                                 &buttons, sizeof(buttons)))) {
-                int left = bounds.left + buttons.left - pos.x + 1;
-                int right = bounds.left + buttons.right - pos.x - 2;
-                int bh = title*4/5;
-                if (left > w/2 && right <= w && right-left >= title*2/3) {
-                    for (int y=0; y<bh; ++y)
-                        for (int x=left; x<right; ++x) {
-                            DWORD& px = pixels[y*w+x];
-                            px = ButtonPixel(x-left, y, right-left, bh, px);
-                        }
+            bool valid = true;
+            auto hit = [&](int x, int y) {
+                int sx = pos.x+x, sy = pos.y+y;
+                DWORD_PTR code = 0;
+                if (!valid || sx < -32768 || sx > 32767 || sy < -32768 || sy > 32767 ||
+                    !SendMessageTimeoutW(target, WM_NCHITTEST, 0, MAKELPARAM(sx,sy),
+                                         SMTO_ABORTIFHUNG | SMTO_BLOCK, 30, &code)) {
+                    valid = false;
+                    return false;
                 }
+                return code == HTCLOSE;
+            };
+            RECT button = CloseBounds(w, title, hit);
+            RECT current{};
+            if (valid && button.right && SUCCEEDED(DwmGetWindowAttribute(
+                    target, DWMWA_EXTENDED_FRAME_BOUNDS, &current, sizeof(current))) &&
+                current.left+1 == pos.x && current.top+1 == pos.y &&
+                current.right-current.left == w+2) {
+                int bw = button.right-button.left, bh = button.bottom-button.top;
+                Wh_Log(L"Aero7 HTCLOSE x=%ld y=%ld size=%dx%d", button.left, button.top, bw, bh);
+                for (int y=0; y<bh; ++y)
+                    for (int x=0; x<bw; ++x) {
+                        DWORD& px = pixels[(button.top+y)*w+button.left+x];
+                        px = ButtonPixel(x, y, bw, bh, px);
+                    }
+            } else {
+                Wh_Log(L"Aero7 HTCLOSE unavailable, keeping native button");
             }
         }
         POINT origin{};
@@ -342,7 +378,7 @@ DWORD WINAPI Watch(void*) {
 }
 
 BOOL Wh_ModInit() {
-    Wh_Log(L"Aero7 0.2.6 init pid=%lu", GetCurrentProcessId());
+    Wh_Log(L"Aero7 0.2.7 init pid=%lu", GetCurrentProcessId());
     useGlass = Wh_GetIntSetting(L"glass") != 0;
     closeBevel = Wh_GetIntSetting(L"closeBevel") != 0;
     borderWidth = Wh_GetIntSetting(L"borderWidth");

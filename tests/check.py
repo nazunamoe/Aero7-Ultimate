@@ -24,6 +24,7 @@ mock = r"""
 #define FAILED(x) ((x)<0)
 using DWORD=uint32_t; using ULONG_PTR=uintptr_t; using LPCWSTR=const wchar_t*;
 using HANDLE=void*; using HWND=int; using BOOL=int; using HRESULT=int; using LPARAM=long;
+struct RECT {int left,top,right,bottom;};
 struct HIGHCONTRASTW {DWORD cbSize,dwFlags;};
 bool contrastOn=false, failRead=false;
 DWORD failWrite=0, pid=1;
@@ -93,6 +94,25 @@ int main(){
         assert((p&255)==((p>>8)&255) && (p&255)==((p>>16)&255));
         assert(p==ButtonPixel(43-x,y,44,24,0));
     }
+    // Screenshot: 536x472 frame, 1px inset, native red starts at screen x=504.
+    for (int scale : {1,2,3}) for (int buttonWidth : {31,46}) {
+        int w=534*scale, h=30*scale;
+        int left=w-buttonWidth*scale;
+        int calls=0;
+        auto hit=[&](int x,int y){
+            ++calls;
+            return x>=left && x<w && y>=0 && y<h;
+        };
+        auto rect=CloseBounds(w,h,hit);
+        assert(rect.left==left && rect.right==w && rect.top==0 && rect.bottom==h);
+        assert(calls<40);
+    }
+    auto inset=CloseBounds(534,30,[](int x,int y){
+        return x>=502 && x<532 && y>=2 && y<29;
+    });
+    assert(inset.left==502 && inset.right==532 && inset.top==2 && inset.bottom==29);
+    assert(!CloseBounds(534,30,[](int,int){return false;}).right);
+    assert(!CloseBounds(534,30,[](int,int){return true;}).right);
     auto before=values;
     useGlass=true;
     pid=2;Visit(1,0);pid=1;
