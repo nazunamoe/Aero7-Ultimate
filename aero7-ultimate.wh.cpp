@@ -2,7 +2,7 @@
 // @id              aero7-ultimate
 // @name            Aero7 Ultimate
 // @description     Clear Aero frames for standard Windows 11 22H2+ windows
-// @version         0.4.4
+// @version         0.4.5
 // @github          https://github.com/nazunamoe/Aero7-Ultimate
 // @include         winver.exe
 // @include         charmap.exe
@@ -902,7 +902,7 @@ struct Reflection {
         int pad = side ? side + 1 : 0;
         POINT pos{frame.left + 1 - pad, frame.top + 1};
         int w = frame.right - frame.left - 2 + 2 * pad;
-        int h = side ? frame.bottom - frame.top - 1 + pad : title;
+        int h = side ? frame.bottom - frame.top - 2 + pad : title;
         // Very large windows retain the title effects without a full-size DIB.
         if (w > 0 && h > 8388608 / w) {
             pos.x += pad;
@@ -1065,7 +1065,7 @@ bool FollowMove(Reflection &fx) {
     POINT pos{frame.left + 1 - pad, frame.top + 1};
     if ((pos.x == fx.last.x && pos.y == fx.last.y) ||
         frame.right - frame.left - 2 + 2 * pad != fx.width ||
-        (fx.inset && frame.bottom - frame.top - 1 + pad != fx.height) ||
+        (fx.inset && frame.bottom - frame.top - 2 + pad != fx.height) ||
         fx.maximized != bool(IsZoomed(fx.target)))
         return false;
     if (fx.compact &&
@@ -1148,7 +1148,7 @@ DWORD WINAPI Watch(void *) {
 }
 
 BOOL Wh_ModInit() {
-    Wh_Log(L"Aero7 0.4.4 init pid=%lu", GetCurrentProcessId());
+    Wh_Log(L"Aero7 0.4.5 init pid=%lu", GetCurrentProcessId());
     wchar_t path[MAX_PATH]{};
     GetModuleFileNameW(nullptr, path, MAX_PATH);
     auto base = wcsrchr(path, L'\\');
