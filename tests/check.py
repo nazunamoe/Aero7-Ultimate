@@ -56,9 +56,10 @@ int main(){
             DWORD pixel=GlassPixel(x,y,534,31,power);
             if (!power) assert(pixel==0);
             for (int shift : {0,8,16})
-                assert(((pixel>>shift)&255) <= (pixel>>24));
+                assert(((pixel>>shift)&255) == (pixel>>24));
         }
     }
+    assert(GlassPixel(267,15,534,31,100)==0);
     assert(GlassPixel(0,0,534,31,100)==0);
     assert(GlassPixel(160,10,534,31,80)>GlassPixel(290,10,534,31,80));
     // Bound horizontal channel changes outside the rounded corners.

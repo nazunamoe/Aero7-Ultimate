@@ -2,7 +2,7 @@
 // @id              aero7-ultimate
 // @name            Aero7 Ultimate
 // @description     Acrylic title bar for Windows 11 22H2+ (winver preview)
-// @version         0.2.2
+// @version         0.2.3
 // @github          https://github.com/nazunamoe/Aero7-Ultimate
 // @include         winver.exe
 // @compilerOptions -ldwmapi -luser32 -lgdi32
@@ -13,7 +13,7 @@
 - glass: true
   $name: Acrylic title bar
   $name:ko-KR: 아크릴 제목 표시줄
-  $description: Disable to use a solid blue caption.
+  $description: Disable to use a solid gray caption.
 - reflection: 80
   $name: Glass reflection (0-100)
   $name:ko-KR: 유리 반사광 (0-100)
@@ -41,8 +41,8 @@ struct Attribute {
 // DWMWA_SYSTEMBACKDROP_TYPE: DWMSBT_TRANSIENTWINDOW (Desktop Acrylic).
 // Leave the native caption and text colors alone so DWM can show the material.
 constexpr Attribute acrylic{38, 3, 0, L"Aero7Ultimate.Backdrop"};
-constexpr Attribute border{34, RGB(91, 145, 187), systemColor, L"Aero7Ultimate.Border"};
-constexpr Attribute caption{35, RGB(0, 90, 170), systemColor, L"Aero7Ultimate.Caption"};
+constexpr Attribute border{34, RGB(150, 150, 150), systemColor, L"Aero7Ultimate.Border"};
+constexpr Attribute caption{35, RGB(76, 76, 76), systemColor, L"Aero7Ultimate.Caption"};
 constexpr Attribute textColor{36, RGB(255, 255, 255), systemColor, L"Aero7Ultimate.Text"};
 
 bool SetAttribute(HWND window, const Attribute& attr, bool restore, bool& changed) {
@@ -132,15 +132,14 @@ DWORD GlassPixel(int x, int y, int w, int h, int power) {
     if (edge < radius && y < radius &&
         (radius-edge)*(radius-edge) + (radius-y)*(radius-y) > radius*radius) return 0;
     // Broad, feathered highlights with continuous falloff across the caption.
-    double light = 125 * (1-ease(v/0.54)) + 45 * ease((v-0.46)/0.54)
+    double light = 125 * (1-ease(v/0.49)) + 45 * ease((v-0.51)/0.49)
                  + 66 * glow(0.32, 0.145) + 34 * glow(0.73, 0.19);
-    int r = int(38 + light * 0.85), g = int(148 + light * 0.42), b = 240;
     double coverage = ease((u-0.09)/0.27) * ease((w-x-0.8*h)/(3.3*h));
-    double opacity = (95 + light * 0.30) * (0.36 + 0.64 * coverage);
-    if (y == 0 || edge == 0) { r = g = b = 255; opacity = 190; }
-    else if (y == h-1) { r = 34; g = 99; b = 159; opacity = 145; }
-    int a = int(opacity * power / 100 + 0.5);
-    return (DWORD(a) << 24) | ((r*a/255) << 16) | ((g*a/255) << 8) | (b*a/255);
+    // No base tint. Premultiplied white has R = G = B = alpha.
+    double opacity = light * 0.56 * (0.36 + 0.64 * coverage);
+    if (y == 0 || edge == 0) opacity = 125;
+    DWORD alpha = DWORD(opacity * power / 100 + 0.5);
+    return alpha * 0x01010101u;
 }
 
 bool PaintGlass(HWND layer, POINT pos, int w, int h) {
@@ -244,7 +243,7 @@ DWORD WINAPI Watch(void*) {
 }
 
 BOOL Wh_ModInit() {
-    Wh_Log(L"Aero7 0.2.2 init pid=%lu", GetCurrentProcessId());
+    Wh_Log(L"Aero7 0.2.3 init pid=%lu", GetCurrentProcessId());
     useGlass = Wh_GetIntSetting(L"glass") != 0;
     intensity = Wh_GetIntSetting(L"reflection");
     if (intensity < 0) intensity = 0;
