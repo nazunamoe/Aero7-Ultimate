@@ -1,0 +1,79 @@
+"""Run the mod's window callback against fake DWM and Win32 properties on Linux."""
+from pathlib import Path
+import subprocess
+import tempfile
+
+src = (Path(__file__).resolve().parents[1] / "aero7-ultimate.wh.cpp").read_text()
+callback = src[src.index("bool useGlass;"):src.index("DWORD WINAPI Watch")]
+mock = r"""
+#include <cassert>
+#include <map>
+#include <string>
+#include <cstdint>
+#define CALLBACK
+#define TRUE 1
+#define WS_CAPTION 1
+#define GWL_STYLE 0
+#define RDW_INVALIDATE 1
+#define RDW_FRAME 2
+#define SPI_GETHIGHCONTRAST 0
+#define HCF_HIGHCONTRASTON 1
+#define RGB(r,g,b) (r | (g<<8) | (b<<16))
+#define Wh_Log(...) ((void)0)
+#define SUCCEEDED(x) ((x)>=0)
+#define FAILED(x) ((x)<0)
+using DWORD=uint32_t; using ULONG_PTR=uintptr_t; using LPCWSTR=const wchar_t*;
+using HANDLE=void*; using HWND=int; using BOOL=int; using HRESULT=int; using LPARAM=long;
+struct HIGHCONTRASTW {DWORD cbSize,dwFlags;};
+bool contrastOn=false, failRead=false;
+DWORD failWrite=0, pid=1;
+int writes=0;
+std::map<std::wstring,HANDLE> props;
+std::map<DWORD,DWORD> values{{34,0},{35,12},{36,14},{38,2}};
+HANDLE GetPropW(HWND,LPCWSTR k){return props.count(k)?props.at(k):nullptr;}
+bool SetPropW(HWND,LPCWSTR k,HANDLE h){props[k]=h;return true;}
+void RemovePropW(HWND,LPCWSTR k){props.erase(k);}
+DWORD GetLastError(){return 0;}
+int DwmGetWindowAttribute(HWND,DWORD id,DWORD* v,int){
+    if(failRead)return -1;
+    *v=values.at(id);return 0;
+}
+int DwmSetWindowAttribute(HWND,DWORD id,DWORD* v,int){
+    ++writes;if(id==failWrite)return -1;
+    values.at(id)=*v;return 0;
+}
+void GetWindowThreadProcessId(HWND,DWORD* p){*p=pid;}
+DWORD GetCurrentProcessId(){return 1;}
+bool IsWindowVisible(HWND){return true;}
+int GetWindowLongPtrW(HWND,int){return 1;}
+bool SystemParametersInfoW(int,int,HIGHCONTRASTW* p,int){p->dwFlags=contrastOn;return true;}
+void RedrawWindow(HWND,void*,void*,int){}
+"""
+checks = r"""
+int main(){
+    auto before=values;
+    useGlass=true;
+    pid=2;Visit(1,0);pid=1;
+    contrastOn=true;Visit(1,0);contrastOn=false;
+    assert(!writes);
+    Visit(1,0);Visit(1,0);
+    assert(writes==2 && values[38]==3 && values[35]==12 && values[36]==14);
+    Visit(1,1);assert(values==before && props.empty());
+    failWrite=38;Visit(1,0);
+    assert(values[35]==caption.target && values[36]==textColor.target);
+    Visit(1,1);assert(values==before && props.empty());
+    useGlass=false;failWrite=36;Visit(1,0);
+    assert(values[35]==12 && values[38]==2);
+    Visit(1,1);assert(values==before && props.empty());
+    failWrite=0;Visit(1,0);values[35]=42;Visit(1,1);
+    assert(values[35]==42 && props.empty());
+    useGlass=true;failRead=true;Visit(1,0);Visit(1,1);
+    assert(values[38]==0 && values[34]==systemColor && props.empty());
+}
+"""
+with tempfile.TemporaryDirectory() as tmp:
+    exe = Path(tmp) / "check"
+    subprocess.run(["g++", "-std=c++17", "-x", "c++", "-", "-o", exe],
+                   input=mock + callback + checks, text=True, check=True)
+    subprocess.run([exe], check=True)
+print("Window callback tests passed")
