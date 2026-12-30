@@ -228,8 +228,16 @@ DWORD FramePixel(int x, int y, int w, int h, int side, int title, int power) {
         return 0x93151515;
     if (d == 0 || d == side - 2)
         return 0xCBCBCBCB;
-    int shade = 136 + 48 * d / side + 18 * (h - y) / h;
-    return 0x71000000u | DWORD(shade * 113 / 255) * 0x010101u;
+    // Continue the title's neutral highlights along the rails and bottom.
+    int shade = 116 + 56 * d / side + 28 * (h - y) / h;
+    int position = bottom < dx ? 1000 * dx / w : 1000 * (y - title) / (h - title);
+    int offset = position - (bottom < dx ? 280 : 165);
+    if (offset < 0)
+        offset = -offset;
+    if (offset < 150)
+        shade += power * (150 - offset) * (150 - offset) / 42000;
+    int alpha = 99 + power / 5;
+    return (DWORD(alpha) << 24) | DWORD(shade * alpha / 255) * 0x010101u;
 }
 
 // DWMWA_CAPTION_BUTTON_BOUNDS can include unused space on a dialog.
@@ -376,71 +384,88 @@ void ShadeButtons(DWORD *pixels, int w, int title, const Buttons &buttons, bool 
 // different command layout.
 struct Compact {
     Buttons keys{};
-    int width{},height{},gap{};
+    int width{}, height{}, gap{};
     bool zoom{};
-    bool Build(const Buttons& native,int dpi,int title,int available,bool maximized) {
-        *this={};
-        if (!native.boxes[0].right || dpi<72 || dpi>768) return false;
-        auto units=[dpi](int v){return (v*dpi+48)/96;};
-        zoom=maximized;
-        gap=zoom ? 0 : units(5);
-        height=units(21);
-        if (height>title) height=title;
-        int end=gap;
-        for(int i=0;i<3;++i) {
-            if (!native.boxes[i].right) continue;
-            int size=units(i==0 ? 47 : 27);
-            keys.boxes[i]={-end-size,0,-end,height};
-            end+=size;
+    bool Build(const Buttons &native, int dpi, int title, int available, bool maximized) {
+        *this = {};
+        if (!native.boxes[0].right || dpi < 72 || dpi > 768)
+            return false;
+        auto units = [dpi](int v) { return (v * dpi + 48) / 96; };
+        zoom = maximized;
+        gap = zoom ? 0 : units(5);
+        height = units(21);
+        if (height > title)
+            height = title;
+        int end = gap;
+        for (int i = 0; i < 3; ++i) {
+            if (!native.boxes[i].right)
+                continue;
+            int size = units(i == 0 ? 47 : 27);
+            keys.boxes[i] = {-end - size, 0, -end, height};
+            end += size;
         }
-        width=end;
-        if(width+units(52)>available) return false;
-        for(auto& r:keys.boxes) if(r.bottom) {
-            r.left+=width;
-            r.right+=width;
-        }
+        width = end;
+        if (width + units(52) > available)
+            return false;
+        for (auto &r : keys.boxes)
+            if (r.bottom) {
+                r.left += width;
+                r.right += width;
+            }
         return true;
     }
 };
 
-DWORD ClassicPixel(int x,int y,int w,int h,int id,bool active,bool zoom,int heat,bool down) {
-    int edge=x<w-1-x ? x : w-1-x;
-    int foot=h-y-1;
-    int radius=h/6;
-    if (edge<radius && foot<radius) {
-        int q=(radius-edge)*(radius-edge)+(radius-foot)*(radius-foot);
-        if(q>radius*radius) return 0x16050505;
-        if(q>(radius-1)*(radius-1)) edge=0;
+DWORD ClassicPixel(int x, int y, int w, int h, int id, bool active, bool zoom, int heat,
+                   bool down) {
+    int edge = x < w - 1 - x ? x : w - 1 - x;
+    int foot = h - y - 1;
+    int radius = h / 6;
+    if (edge < radius && foot < radius) {
+        int q = (radius - edge) * (radius - edge) + (radius - foot) * (radius - foot);
+        if (q > radius * radius)
+            return 0x16050505;
+        if (q > (radius - 1) * (radius - 1))
+            edge = 0;
     }
-    if (!edge || !foot) return 0xE52C2C2C;
-    if (edge==1 || foot==1 || y==0) return 0xBCACACAC;
-    int t=100*y/h;
-    bool red=id==0 && (active || heat);
-    int gloss=t<45 ? 108-2*t : (t-45)*3/4;
-    int base=(red ? 30 : 98)+gloss;
-    if(down) base=base*2/3;
-    int r=red ? 173+gloss/2+heat/3 : base;
-    int g=red ? base+heat/8 : base+heat/4;
-    int b=red ? base-9 : base+heat/2;
-    if(down) r=r*3/4;
+    if (!edge || !foot)
+        return 0xE52C2C2C;
+    if (edge == 1 || foot == 1 || y == 0)
+        return 0xBCACACAC;
+    int t = 100 * y / h;
+    bool red = id == 0 && (active || heat);
+    int gloss = t < 45 ? 108 - 2 * t : (t - 45) * 3 / 4;
+    int base = (red ? 30 : 98) + gloss;
+    if (down)
+        base = base * 2 / 3;
+    int r = red ? 173 + gloss / 2 + heat / 3 : base;
+    int g = red ? base + heat / 8 : base + heat / 4;
+    int b = red ? base - 9 : base + heat / 2;
+    if (down)
+        r = r * 3 / 4;
     // The glass centre conceals the system-drawn icon under the new symbol.
-    double u=(x+0.5-w*0.5)*21/h;
-    double v=(y+0.5-h*0.5)*21/h-(down ? 1 : 0);
-    auto mag=[](double a){return a<0 ? -a : a;};
-    auto box=[&](double dx,double dy,double size) {
-        double a=mag(u-dx), c=mag(v-dy);
-        return a<=size && c<=size && (a>size-1.35 || c>size-1.35 || v-dy<2-size);
+    double u = (x + 0.5 - w * 0.5) * 21 / h;
+    double v = (y + 0.5 - h * 0.5) * 21 / h - (down ? 1 : 0);
+    auto mag = [](double a) { return a < 0 ? -a : a; };
+    auto box = [&](double dx, double dy, double size) {
+        double a = mag(u - dx), c = mag(v - dy);
+        return a <= size && c <= size && (a > size - 1.35 || c > size - 1.35 || v - dy < 2 - size);
     };
-    auto glyph=[&]() {
-        if(id==0) return mag(v)<=4.3 && mag(mag(u)-mag(v)*1.18)<1.55;
-        if(id==2) return mag(u)<=5 && v>=2 && v<=4.5;
-        if(!zoom) return box(0,0,4.8);
-        return box(-1.5,1.5,3.6) || ((u>2.1 || v< -2.1) && box(1.5,-1.5,3.6));
+    auto glyph = [&]() {
+        if (id == 0)
+            return mag(v) <= 4.3 && mag(mag(u) - mag(v) * 1.18) < 1.55;
+        if (id == 2)
+            return mag(u) <= 5 && v >= 2 && v <= 4.5;
+        if (!zoom)
+            return box(0, 0, 4.8);
+        return box(-1.5, 1.5, 3.6) || ((u > 2.1 || v < -2.1) && box(1.5, -1.5, 3.6));
     };
-    if(glyph()) return 0xFFFFFFFF;
-    v-=1;
-    if(glyph()) return 0xFF444444;
-    return 0xFF000000u | (DWORD(r)<<16) | (DWORD(g)<<8) | DWORD(b);
+    if (glyph())
+        return 0xFFFFFFFF;
+    v -= 1;
+    if (glyph())
+        return 0xFF444444;
+    return 0xFF000000u | (DWORD(r) << 16) | (DWORD(g) << 8) | DWORD(b);
 }
 
 bool titleGlow, animateButtons, insetFrame;
@@ -565,182 +590,235 @@ bool CanDecorate(HWND window) {
 
 bool compactMode;
 struct Strip {
-    HWND hwnd{},target{};
+    HWND hwnd{}, target{};
     Compact shape{};
-    int held=-1;
+    int held = -1;
     POINT frameOrigin{};
-    bool dirty=true,active=false;
+    bool dirty = true, active = false;
 
     void Hide() {
-        if(hwnd && IsWindowVisible(hwnd)) ShowWindow(hwnd,SW_HIDE);
-        if(hwnd && GetCapture()==hwnd) ReleaseCapture();
-        held=-1;
+        if (hwnd && IsWindowVisible(hwnd))
+            ShowWindow(hwnd, SW_HIDE);
+        if (hwnd && GetCapture() == hwnd)
+            ReleaseCapture();
+        held = -1;
     }
-    void Destroy(){
+    void Destroy() {
         Hide();
-        if(hwnd) DestroyWindow(hwnd);
-        hwnd=nullptr;
+        if (hwnd)
+            DestroyWindow(hwnd);
+        hwnd = nullptr;
     }
     bool Current() const {
         RECT r{};
         return CanDecorate(target) && IsWindowEnabled(target) &&
-            SUCCEEDED(DwmGetWindowAttribute(target,DWMWA_EXTENDED_FRAME_BOUNDS,&r,sizeof(r))) &&
-            r.right==frameOrigin.x && r.top==frameOrigin.y;
+               SUCCEEDED(
+                   DwmGetWindowAttribute(target, DWMWA_EXTENDED_FRAME_BOUNDS, &r, sizeof(r))) &&
+               r.right == frameOrigin.x && r.top == frameOrigin.y;
     }
     bool Allowed(int i) const {
-        if(i<0 || !Current()) return false;
-        LONG_PTR style=GetWindowLongPtrW(target,GWL_STYLE);
-        if(i==1) return (style&WS_MAXIMIZEBOX)!=0;
-        if(i==2) return (style&WS_MINIMIZEBOX)!=0;
-        HMENU menu=GetSystemMenu(target,FALSE);
-        UINT state=menu ? GetMenuState(menu,SC_CLOSE,MF_BYCOMMAND) : UINT(-1);
-        return (style&WS_SYSMENU) && !(state&(MF_DISABLED|MF_GRAYED));
+        if (i < 0 || !Current())
+            return false;
+        LONG_PTR style = GetWindowLongPtrW(target, GWL_STYLE);
+        if (i == 1)
+            return (style & WS_MAXIMIZEBOX) != 0;
+        if (i == 2)
+            return (style & WS_MINIMIZEBOX) != 0;
+        HMENU menu = GetSystemMenu(target, FALSE);
+        UINT state = menu ? GetMenuState(menu, SC_CLOSE, MF_BYCOMMAND) : UINT(-1);
+        return (style & WS_SYSMENU) && !(state & (MF_DISABLED | MF_GRAYED));
     }
-    static LRESULT CALLBACK Proc(HWND window,UINT message,WPARAM wp,LPARAM lp) {
-        auto self=reinterpret_cast<Strip*>(GetWindowLongPtrW(window,GWLP_USERDATA));
-        if(!self) return DefWindowProcW(window,message,wp,lp);
-        int x=short(LOWORD(lp)),y=short(HIWORD(lp));
-        int hit=self->shape.keys.At(x,y);
-        switch(message) {
-        case WM_MOUSEACTIVATE: return MA_NOACTIVATE;
+    static LRESULT CALLBACK Proc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
+        auto self = reinterpret_cast<Strip *>(GetWindowLongPtrW(window, GWLP_USERDATA));
+        if (!self)
+            return DefWindowProcW(window, message, wp, lp);
+        int x = short(LOWORD(lp)), y = short(HIWORD(lp));
+        int hit = self->shape.keys.At(x, y);
+        switch (message) {
+        case WM_MOUSEACTIVATE:
+            return MA_NOACTIVATE;
+        case WM_RBUTTONUP: {
+            POINT pt{x, y};
+            ClientToScreen(window, &pt);
+            if (self->Current())
+                PostMessageW(self->target, WM_CONTEXTMENU, reinterpret_cast<WPARAM>(self->target),
+                             MAKELPARAM(pt.x, pt.y));
+            return 0;
+        }
         case WM_LBUTTONDOWN:
-            if(!self->Current()) return 0;
-            if(hit<0) {
-                POINT pt{x,y};
-                ClientToScreen(window,&pt);
-                PostMessageW(self->target,WM_NCLBUTTONDOWN,HTCAPTION,MAKELPARAM(pt.x,pt.y));
-            } else if(self->Allowed(hit)) {
-                self->held=hit;
+            if (!self->Current())
+                return 0;
+            if (hit < 0) {
+                POINT pt{x, y};
+                ClientToScreen(window, &pt);
+                PostMessageW(self->target, WM_NCLBUTTONDOWN, HTCAPTION, MAKELPARAM(pt.x, pt.y));
+            } else if (self->Allowed(hit)) {
+                self->held = hit;
                 SetCapture(window);
-                self->dirty=true;
+                self->dirty = true;
             }
             return 0;
         case WM_LBUTTONUP: {
-            bool fire=hit>=0 && self->held==hit && GetCapture()==window;
-            self->held=-1;
-            if(GetCapture()==window) ReleaseCapture();
-            if(fire && self->Allowed(hit)) {
-                UINT cmd=hit==0 ? SC_CLOSE : hit==2 ? SC_MINIMIZE :
-                         IsZoomed(self->target) ? SC_RESTORE : SC_MAXIMIZE;
-                PostMessageW(self->target,WM_SYSCOMMAND,cmd,0);
+            bool fire = hit >= 0 && self->held == hit && GetCapture() == window;
+            self->held = -1;
+            if (GetCapture() == window)
+                ReleaseCapture();
+            if (fire && self->Allowed(hit)) {
+                UINT cmd = hit == 0                 ? SC_CLOSE
+                           : hit == 2               ? SC_MINIMIZE
+                           : IsZoomed(self->target) ? SC_RESTORE
+                                                    : SC_MAXIMIZE;
+                PostMessageW(self->target, WM_SYSCOMMAND, cmd, 0);
             }
-            self->dirty=true;
+            self->dirty = true;
             return 0;
         }
         case WM_CANCELMODE:
+            if (GetCapture() == window)
+                ReleaseCapture();
+            [[fallthrough]];
         case WM_CAPTURECHANGED:
-            self->held=-1;
-            self->dirty=true;
+            self->held = -1;
+            self->dirty = true;
             return 0;
-        case WM_CLOSE: return 0;
+        case WM_CLOSE:
+            return 0;
         }
-        return DefWindowProcW(window,message,wp,lp);
+        return DefWindowProcW(window, message, wp, lp);
     }
     bool Create(HWND owner) {
-        target=owner;
-        if(hwnd) return true;
-        hwnd=CreateWindowExW(WS_EX_LAYERED|WS_EX_NOACTIVATE|WS_EX_TOOLWINDOW,
-            L"STATIC",L"",WS_POPUP,0,0,0,0,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
-        if(!hwnd) return false;
-        SetWindowLongPtrW(hwnd,GWLP_USERDATA,reinterpret_cast<LONG_PTR>(this));
-        if(!SetWindowLongPtrW(hwnd,GWLP_WNDPROC,reinterpret_cast<LONG_PTR>(Proc))) {
+        target = owner;
+        if (hwnd)
+            return true;
+        hwnd = CreateWindowExW(WS_EX_LAYERED | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, L"STATIC", L"",
+                               WS_POPUP, 0, 0, 0, 0, nullptr, nullptr, GetModuleHandleW(nullptr),
+                               nullptr);
+        if (!hwnd)
+            return false;
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(this));
+        if (!SetWindowLongPtrW(hwnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(Proc))) {
             Destroy();
             return false;
         }
         return true;
     }
-    bool Draw(POINT pos,int w,int h) {
+    bool Draw(POINT pos, int w, int h) {
         BITMAPINFO info{};
-        info.bmiHeader.biSize=sizeof(BITMAPINFOHEADER);
-        info.bmiHeader.biWidth=w;
-        info.bmiHeader.biHeight=-h;
-        info.bmiHeader.biPlanes=1;
-        info.bmiHeader.biBitCount=32;
-        HDC dc=CreateCompatibleDC(nullptr);
-        if(!dc) return false;
-        void *bits=nullptr;
-        HBITMAP bmp=CreateDIBSection(dc,&info,DIB_RGB_COLORS,&bits,nullptr,0);
-        auto old=bmp ? SelectObject(dc,bmp) : nullptr;
-        bool ok=false;
-        if(old) {
-            auto pixels=static_cast<DWORD*>(bits);
-            for(int y=0;y<h;++y) for(int x=0;x<w;++x) {
-                int i=shape.keys.At(x,y);
-                // A nearly clear drag area blocks the old native hover below the buttons.
-                DWORD px=0x01010101;
-                if(i>=0) {
-                    RECT r=shape.keys.boxes[i];
-                    px=ClassicPixel(x-r.left,y,r.right-r.left,r.bottom,i,active,
-                        shape.zoom,shape.keys.heat[i],shape.keys.pressed==i);
+        info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+        info.bmiHeader.biWidth = w;
+        info.bmiHeader.biHeight = -h;
+        info.bmiHeader.biPlanes = 1;
+        info.bmiHeader.biBitCount = 32;
+        HDC dc = CreateCompatibleDC(nullptr);
+        if (!dc)
+            return false;
+        void *bits = nullptr;
+        HBITMAP bmp = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &bits, nullptr, 0);
+        auto old = bmp ? SelectObject(dc, bmp) : nullptr;
+        bool ok = false;
+        if (old) {
+            auto pixels = static_cast<DWORD *>(bits);
+            for (int y = 0; y < h; ++y)
+                for (int x = 0; x < w; ++x) {
+                    int i = shape.keys.At(x, y);
+                    // A nearly clear drag area blocks the old native hover below the buttons.
+                    DWORD px = 0x01010101;
+                    const RECT &close = shape.keys.boxes[0];
+                    int glow = shape.keys.heat[0];
+                    if (glow && y >= shape.height && x >= close.left && x < close.right) {
+                        int span = h - shape.height;
+                        int fade = (h - y) * glow / span;
+                        if (fade > 0)
+                            px = Light(px, fade, true);
+                    }
+                    if (i >= 0) {
+                        RECT r = shape.keys.boxes[i];
+                        px = ClassicPixel(x - r.left, y, r.right - r.left, r.bottom, i, active,
+                                          shape.zoom, shape.keys.heat[i], shape.keys.pressed == i);
+                    }
+                    pixels[y * w + x] = px;
                 }
-                pixels[y*w+x]=px;
-            }
             POINT origin{};
-            SIZE size{w,h};
-            BLENDFUNCTION blend{AC_SRC_OVER,0,255,AC_SRC_ALPHA};
-            ok=UpdateLayeredWindow(hwnd,nullptr,&pos,&size,dc,&origin,0,&blend,ULW_ALPHA);
-            SelectObject(dc,old);
+            SIZE size{w, h};
+            BLENDFUNCTION blend{AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
+            ok = UpdateLayeredWindow(hwnd, nullptr, &pos, &size, dc, &origin, 0, &blend, ULW_ALPHA);
+            SelectObject(dc, old);
         }
-        if(bmp) DeleteObject(bmp);
+        if (bmp)
+            DeleteObject(bmp);
         DeleteDC(dc);
         return ok;
     }
-    int stripWidth=0;
-    bool Configure(HWND owner, const Buttons& native, int dpi, int title, int available,bool zoom) {
+    int stripWidth = 0;
+    bool Configure(HWND owner, const Buttons &native, int dpi, int title, int available,
+                   bool zoom) {
         Hide();
-        if(!compactMode || !shape.Build(native,dpi,title,available,zoom)) return false;
-        LONG_PTR style=GetWindowLongPtrW(owner,GWL_STYLE);
-        if ((style&(WS_MINIMIZEBOX|WS_MAXIMIZEBOX)) &&
-            (!native.boxes[1].right || !native.boxes[2].right)) return false;
-        stripWidth=shape.width;
-        for (RECT r:native.boxes) if(r.right && available-r.left>stripWidth)
-            stripWidth=available-r.left;
-        if (stripWidth>available/2 || !Create(owner)) return false;
-        int extra=stripWidth-shape.width;
+        if (!compactMode || !IsWindowEnabled(owner) ||
+            !shape.Build(native, dpi, title, available, zoom))
+            return false;
+        LONG_PTR style = GetWindowLongPtrW(owner, GWL_STYLE);
+        if ((style & (WS_MINIMIZEBOX | WS_MAXIMIZEBOX)) &&
+            (!native.boxes[1].right || !native.boxes[2].right))
+            return false;
+        stripWidth = shape.width;
+        for (RECT r : native.boxes)
+            if (r.right && available - r.left > stripWidth)
+                stripWidth = available - r.left;
+        if (stripWidth > available / 2 || !Create(owner))
+            return false;
+        int extra = stripWidth - shape.width;
         // Accommodate the wider control group on Windows 11. Cover each
         // native glyph without extending the close command into its neighbor.
-        if(extra>0) {
-            if(shape.keys.boxes[2].right) {
-                shape.keys.boxes[2].right+=extra/2;
-                shape.keys.boxes[1].left+=extra/2;
-                shape.keys.boxes[1].right+=extra;
+        if (extra > 0) {
+            if (shape.keys.boxes[2].right) {
+                shape.keys.boxes[2].right += extra / 2;
+                shape.keys.boxes[1].left += extra / 2;
+                shape.keys.boxes[1].right += extra;
             }
-            shape.keys.boxes[0].left+=shape.keys.boxes[2].right ? extra : 0;
-            shape.keys.boxes[0].right+=extra;
-            shape.width=stripWidth;
+            shape.keys.boxes[0].left += shape.keys.boxes[2].right ? extra : 0;
+            shape.keys.boxes[0].right += extra;
+            shape.width = stripWidth;
         }
-        dirty=true;
+        dirty = true;
         return true;
     }
-    bool Sync(HWND layer,RECT frame,int title,bool focused) {
-        POINT pos{frame.right-1-stripWidth,frame.top+1};
-        frameOrigin={frame.right,frame.top};
+    bool Sync(HWND layer, RECT frame, int title, bool focused) {
+        if (!IsWindowEnabled(target) || !CanDecorate(target))
+            return false;
+        POINT pos{frame.right - 1 - stripWidth, frame.top + 1};
+        frameOrigin = {frame.right, frame.top};
         POINT cursor{};
-        int hot=-1;
-        if(GetCursorPos(&cursor)) {
-            hot=shape.keys.At(cursor.x-pos.x,cursor.y-pos.y);
-            if(hot>=0 && (WindowFromPoint(cursor)!=hwnd || !Allowed(hot))) hot=-1;
+        int hot = -1;
+        if (GetCursorPos(&cursor)) {
+            hot = shape.keys.At(cursor.x - pos.x, cursor.y - pos.y);
+            if (hot >= 0 && (WindowFromPoint(cursor) != hwnd || !Allowed(hot)))
+                hot = -1;
         }
-        dirty |= shape.keys.Animate(animateButtons ? hot : -1,held>=0 && held==hot);
-        dirty |= active!=focused;
-        active=focused;
-        if(dirty && !Draw(pos,stripWidth,title)) return false;
-        dirty=false;
-        HWND above=GetWindow(layer,GW_HWNDPREV);
+        dirty |= shape.keys.Animate(animateButtons ? hot : -1, held >= 0 && held == hot);
+        dirty |= active != focused;
+        active = focused;
+        if (dirty && !Draw(pos, stripWidth, title))
+            return false;
+        dirty = false;
+        HWND above = GetWindow(layer, GW_HWNDPREV);
         RECT old{};
-        if(above==hwnd && IsWindowVisible(hwnd) && GetWindowRect(hwnd,&old) &&
-            old.left==pos.x && old.top==pos.y) return true;
-        if(above && (GetWindowLongPtrW(above,GWL_EXSTYLE)&WS_EX_TOPMOST)) above=HWND_TOP;
-        UINT flags=SWP_NOACTIVATE|SWP_SHOWWINDOW|SWP_NOSIZE;
-        if(above==hwnd) flags|=SWP_NOZORDER;
-        return SetWindowPos(hwnd,above,pos.x,pos.y,0,0,flags) && GetWindow(layer,GW_HWNDPREV)==hwnd;
+        if (above == hwnd && IsWindowVisible(hwnd) && GetWindowRect(hwnd, &old) &&
+            old.left == pos.x && old.top == pos.y)
+            return true;
+        if (above && (GetWindowLongPtrW(above, GWL_EXSTYLE) & WS_EX_TOPMOST))
+            above = HWND_TOP;
+        UINT flags = SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_NOSIZE;
+        if (above == hwnd)
+            flags |= SWP_NOZORDER;
+        return SetWindowPos(hwnd, above, pos.x, pos.y, 0, 0, flags) &&
+               GetWindow(layer, GW_HWNDPREV) == hwnd;
     }
 };
 struct Reflection {
     Strip strip{};
-    bool compact=false;
-    int retries=0;
-    ULONGLONG retryAt=0;
+    bool compact = false;
+    int retries = 0;
+    ULONGLONG retryAt = 0;
     HWND layer{}, target{}, paintedTarget{};
     int width{}, height{}, inset{}, captionHeight{};
     POINT last{};
@@ -794,16 +872,20 @@ struct Reflection {
         LONG_PTR currentStyle = GetWindowLongPtrW(target, GWL_STYLE);
         bool layout = target != paintedTarget || width != w || height != h || inset != side ||
                       captionHeight != title || maximized != zoom || style != currentStyle;
-        if (layout) { retries=0; retryAt=0; }
-        if (retryAt && GetTickCount64()>=retryAt) layout=true;
+        if (layout) {
+            retries = 0;
+            retryAt = 0;
+        }
+        if (retryAt && GetTickCount64() >= retryAt)
+            layout = true;
         if (layout) {
             buttons = ReadButtons(target, {pos.x + pad, pos.y}, w - 2 * pad, title);
-            compact=strip.Configure(target,buttons,dpi,title,w-2*pad,zoom);
-            retryAt=0;
-            if (closeBevel && (!buttons.boxes[0].right || (compactMode && !compact)) &&
-                retries<3) retryAt=GetTickCount64()+250*(++retries);
-            Wh_Log(L"Aero7 close=%ld max=%ld min=%ld compact=%d",buttons.boxes[0].right,
-                buttons.boxes[1].right,buttons.boxes[2].right,int(compact));
+            compact = strip.Configure(target, buttons, dpi, title, w - 2 * pad, zoom);
+            retryAt = 0;
+            if (closeBevel && (!buttons.boxes[0].right || (compactMode && !compact)) && retries < 3)
+                retryAt = GetTickCount64() + 250 * (++retries);
+            Wh_Log(L"Aero7 close=%ld max=%ld min=%ld compact=%d", buttons.boxes[0].right,
+                   buttons.boxes[1].right, buttons.boxes[2].right, int(compact));
             for (RECT &rect : buttons.boxes)
                 if (rect.right) {
                     rect.left += pad;
@@ -824,7 +906,8 @@ struct Reflection {
         bool changed = buttons.Animate(hot, hot >= 0 && (GetAsyncKeyState(VK_LBUTTON) & 0x8000));
         if (layout || changed || redraw || active != focused) {
             redraw = true;
-            if (!PaintGlass(target, layer, pos, w, h, side, title, compact ? Buttons{} : buttons, focused))
+            if (!PaintGlass(target, layer, pos, w, h, side, title, compact ? Buttons{} : buttons,
+                            focused))
                 return false;
             paintedTarget = target;
             inset = side;
@@ -837,14 +920,16 @@ struct Reflection {
             maximized = zoom;
             redraw = false;
         }
-        auto finish=[&]() {
-            if(!compact || strip.Sync(layer,frame,title,focused)) return true;
-            Wh_Log(L"Aero7 strip positioning failed error=%lu",GetLastError());
+        auto finish = [&]() {
+            if (!compact || strip.Sync(layer, frame, title, focused))
+                return true;
+            Wh_Log(L"Aero7 compact layer temporarily hidden");
             strip.Hide();
-            if(retries<3) retryAt=GetTickCount64()+250*(++retries);
-            compact=false;
-            redraw=true;
-            return true;
+            if (retries < 3)
+                retryAt = GetTickCount64() + 250 * (++retries);
+            compact = false;
+            redraw = true;
+            return false;
         };
         // Insert immediately above the dialog, below any overlapping apps.
         HWND above = GetWindow(target, GW_HWNDPREV);
@@ -943,7 +1028,8 @@ DWORD WINAPI Watch(void *) {
                 visible = true;
             else {
                 effect.strip.Hide();
-                if(effect.layer && IsWindowVisible(effect.layer)) ShowWindow(effect.layer,SW_HIDE);
+                if (effect.layer && IsWindowVisible(effect.layer))
+                    ShowWindow(effect.layer, SW_HIDE);
             }
             ++it;
         }
@@ -951,7 +1037,8 @@ DWORD WINAPI Watch(void *) {
     }
     for (auto &entry : layers) {
         entry.second.strip.Destroy();
-        if(entry.second.layer) DestroyWindow(entry.second.layer);
+        if (entry.second.layer)
+            DestroyWindow(entry.second.layer);
     }
     return 0;
 }
@@ -963,7 +1050,7 @@ BOOL Wh_ModInit() {
     GetModuleFileNameW(nullptr, path, MAX_PATH);
     auto base = wcsrchr(path, L'\\');
     insetFrame = base && !_wcsicmp(base + 1, L"winver.exe");
-    compactMode=Wh_GetIntSetting(L"compactMode")!=0;
+    compactMode = Wh_GetIntSetting(L"compactMode") != 0;
     titleGlow = Wh_GetIntSetting(L"titleGlow") != 0;
     animateButtons = Wh_GetIntSetting(L"animateButtons") != 0;
     useGlass = Wh_GetIntSetting(L"glass") != 0;
