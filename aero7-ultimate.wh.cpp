@@ -2,7 +2,7 @@
 // @id              aero7-ultimate
 // @name            Aero7 Ultimate
 // @description     Clear Aero frames for standard Windows 11 22H2+ windows
-// @version         0.4.1
+// @version         0.4.2
 // @github          https://github.com/nazunamoe/Aero7-Ultimate
 // @include         winver.exe
 // @include         charmap.exe
@@ -993,14 +993,57 @@ BOOL CALLBACK Collect(HWND window, LPARAM data) {
     return TRUE;
 }
 
+// Out-of-context WinEvents run on the thread that installed the hook.
+// Coalesce bursts without doing any window management inside the callback.
+HWND movedWindow{};
+void CALLBACK LocationChanged(HWINEVENTHOOK, DWORD, HWND hwnd, LONG object, LONG child,
+                              DWORD, DWORD) {
+    if (hwnd && object == OBJID_WINDOW && child == CHILDID_SELF)
+        movedWindow = hwnd;
+}
+
+bool FollowMove(Reflection &fx) {
+    if (!fx.layer || !IsWindowVisible(fx.layer) || !CanDecorate(fx.target) ||
+        GetWindow(fx.target,GW_HWNDPREV)!=fx.layer) return false;
+    RECT frame{};
+    if (FAILED(DwmGetWindowAttribute(fx.target,DWMWA_EXTENDED_FRAME_BOUNDS,&frame,sizeof(frame))))
+        return false;
+    int pad=insetFrame ? 0 : fx.inset;
+    POINT pos{frame.left+1-pad,frame.top+1};
+    if ((pos.x==fx.last.x && pos.y==fx.last.y) ||
+        frame.right-frame.left-2+2*pad!=fx.width ||
+        (fx.inset && frame.bottom-frame.top-2+pad!=fx.height) ||
+        fx.maximized!=bool(IsZoomed(fx.target))) return false;
+    if (fx.compact && (!IsWindowVisible(fx.strip.hwnd) ||
+                       GetWindow(fx.layer,GW_HWNDPREV)!=fx.strip.hwnd)) return false;
+    constexpr UINT flags=SWP_NOACTIVATE|SWP_NOZORDER|SWP_NOSIZE|SWP_NOOWNERZORDER;
+    HDWP batch=BeginDeferWindowPos(fx.compact ? 2 : 1);
+    if (batch) batch=DeferWindowPos(batch,fx.layer,nullptr,pos.x,pos.y,0,0,flags);
+    if (batch && fx.compact)
+        batch=DeferWindowPos(batch,fx.strip.hwnd,nullptr,frame.right-1-fx.strip.stripWidth,
+                             frame.top+1,0,0,flags);
+    if (!batch || !EndDeferWindowPos(batch)) return false;
+    fx.last=pos;
+    fx.strip.frameOrigin={frame.right,frame.top};
+    return true;
+}
+
 DWORD WINAPI Watch(void *) {
     SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     Layers layers;
+    movedWindow=nullptr;
+    HWINEVENTHOOK locationHook=SetWinEventHook(EVENT_OBJECT_LOCATIONCHANGE,
+        EVENT_OBJECT_LOCATIONCHANGE,nullptr,LocationChanged,GetCurrentProcessId(),0,
+        WINEVENT_OUTOFCONTEXT|WINEVENT_SKIPOWNTHREAD);
+    Wh_Log(L"Aero7 motion notifications=%d",int(locationHook!=nullptr));
     ULONGLONG nextScan = 0;
     while (WaitForSingleObject(stopEvent, 0) == WAIT_TIMEOUT) {
         MSG msg;
         while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE))
             DispatchMessageW(&msg);
+        auto moving=layers.find(movedWindow);
+        movedWindow=nullptr;
+        if (moving!=layers.end()) FollowMove(moving->second);
         ULONGLONG now = GetTickCount64();
         if (now >= nextScan) {
             for (auto &entry : layers)
@@ -1035,6 +1078,7 @@ DWORD WINAPI Watch(void *) {
         }
         MsgWaitForMultipleObjects(1, &stopEvent, FALSE, visible ? 16 : 150, QS_ALLINPUT);
     }
+    if(locationHook) UnhookWinEvent(locationHook);
     for (auto &entry : layers) {
         entry.second.strip.Destroy();
         if (entry.second.layer)
@@ -1045,7 +1089,7 @@ DWORD WINAPI Watch(void *) {
 }
 
 BOOL Wh_ModInit() {
-    Wh_Log(L"Aero7 0.4.1 init pid=%lu", GetCurrentProcessId());
+    Wh_Log(L"Aero7 0.4.2 init pid=%lu", GetCurrentProcessId());
     wchar_t path[MAX_PATH]{};
     GetModuleFileNameW(nullptr, path, MAX_PATH);
     auto base = wcsrchr(path, L'\\');

@@ -3,6 +3,7 @@
 #define NOMINMAX
 #include <windows.h>
 #include <cstdio>
+#include <algorithm>
 #include <cwchar>
 
 static void Wh_Log(const wchar_t *message, ...) {
@@ -127,6 +128,44 @@ static bool ClickControl(HWND target, DWORD tid, int index) {
     return true;
 }
 
+// Measure API-visible geometry only, not compositor or monitor latency.
+static bool MeasureFollow(HWND target, DWORD tid) {
+    HWND layer=GetWindow(target,GW_HWNDPREV);
+    HWND strip=GetWindow(layer,GW_HWNDPREV);
+    if(!strip || GetWindowThreadProcessId(strip,nullptr)!=tid) return false;
+    RECT start{},glass{},controls{};
+    if(!GetWindowRect(target,&start)||!GetWindowRect(layer,&glass)||!GetWindowRect(strip,&controls))
+        return false;
+    LARGE_INTEGER freq{},begin{},end{};
+    QueryPerformanceFrequency(&freq);
+    double samples[40]{};
+    for(int i=0;i<40;++i) {
+        int dx=(i%2 ? -1 : 1)*(i+1),dy=i%8;
+        QueryPerformanceCounter(&begin);
+        if(!SetWindowPos(target,nullptr,start.left+dx,start.top+dy,0,0,
+                         SWP_NOZORDER|SWP_NOACTIVATE|SWP_NOSIZE)) return false;
+        for(;;) {
+            MSG msg{};
+            while(PeekMessageW(&msg,nullptr,0,0,PM_REMOVE)) DispatchMessageW(&msg);
+            RECT a{},b{};
+            GetWindowRect(layer,&a);
+            GetWindowRect(strip,&b);
+            QueryPerformanceCounter(&end);
+            samples[i]=1000.0*(end.QuadPart-begin.QuadPart)/freq.QuadPart;
+            if(a.left==glass.left+dx && a.top==glass.top+dy &&
+               b.left==controls.left+dx && b.top==controls.top+dy) break;
+            if(samples[i]>500) return false;
+            SwitchToThread();
+        }
+    }
+    std::sort(samples,samples+40);
+    wprintf(L"Geometry n=40 median=%.3fms p95=%.3fms max=%.3fms\n",
+            (samples[19]+samples[20])/2,samples[37],samples[39]);
+    SetWindowPos(target,nullptr,start.left,start.top,0,0,SWP_NOZORDER|SWP_NOACTIVATE|SWP_NOSIZE);
+    Pump(150);
+    return true;
+}
+
 int main(int argc, char **) {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     WNDCLASSW wc{};
@@ -163,6 +202,7 @@ int main(int argc, char **) {
     ok &= CheckButtons(b, 1);
     ShowWindow(b, SW_HIDE);
     Pump(700);
+    ok &= MeasureFollow(a,tid);
     ok &= ClickControl(a, tid, 1) && IsZoomed(a);
     ok &= HasLayers(tid, 1);
     ok &= CheckButtons(a, 3);
