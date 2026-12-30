@@ -29,7 +29,7 @@ static void Pump(int ms) {
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
-        Sleep(5);
+        MsgWaitForMultipleObjects(0,nullptr,FALSE,5,QS_ALLINPUT);
     } while (GetTickCount64() < until);
 }
 

@@ -5,6 +5,9 @@ import tempfile
 
 src = (Path(__file__).resolve().parents[1] / "aero7-ultimate.wh.cpp").read_text()
 logic = src[src.index("bool CanDecorate"):src.index("bool compactMode")] + r"""
+using ULONGLONG=unsigned long long;
+ULONGLONG GetTickCount64(){return 10;}
+bool compactMode=false;
 struct Strip {
     bool Configure(HWND,Buttons,int,int,int,bool){return false;}
     bool Sync(HWND,RECT,int,bool){return true;}

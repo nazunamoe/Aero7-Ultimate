@@ -133,7 +133,7 @@ BOOL CALLBACK Visit(HWND window, LPARAM restore) {
         }
         SetAttribute(window, border, false, changed);
         SetPropW(window, modeKey, reinterpret_cast<HANDLE>(ULONG_PTR(glass ? 1 : 2)));
-        Wh_Log(L"Aero7 mode=%s", glass ? L"acrylic" : L"solid");
+        Wh_Log(L"Aero7 mode=%ls", glass ? L"acrylic" : L"solid");
     }
     if (changed)
         RedrawWindow(window, nullptr, nullptr, RDW_INVALIDATE | RDW_FRAME);
@@ -739,6 +739,8 @@ struct Strip {
 struct Reflection {
     Strip strip{};
     bool compact=false;
+    int retries=0;
+    ULONGLONG retryAt=0;
     HWND layer{}, target{}, paintedTarget{};
     int width{}, height{}, inset{}, captionHeight{};
     POINT last{};
@@ -792,9 +794,16 @@ struct Reflection {
         LONG_PTR currentStyle = GetWindowLongPtrW(target, GWL_STYLE);
         bool layout = target != paintedTarget || width != w || height != h || inset != side ||
                       captionHeight != title || maximized != zoom || style != currentStyle;
+        if (layout) { retries=0; retryAt=0; }
+        if (retryAt && GetTickCount64()>=retryAt) layout=true;
         if (layout) {
             buttons = ReadButtons(target, {pos.x + pad, pos.y}, w - 2 * pad, title);
             compact=strip.Configure(target,buttons,dpi,title,w-2*pad,zoom);
+            retryAt=0;
+            if (closeBevel && (!buttons.boxes[0].right || (compactMode && !compact)) &&
+                retries<3) retryAt=GetTickCount64()+250*(++retries);
+            Wh_Log(L"Aero7 close=%ld max=%ld min=%ld compact=%d",buttons.boxes[0].right,
+                buttons.boxes[1].right,buttons.boxes[2].right,int(compact));
             for (RECT &rect : buttons.boxes)
                 if (rect.right) {
                     rect.left += pad;
@@ -830,7 +839,9 @@ struct Reflection {
         }
         auto finish=[&]() {
             if(!compact || strip.Sync(layer,frame,title,focused)) return true;
+            Wh_Log(L"Aero7 strip positioning failed error=%lu",GetLastError());
             strip.Hide();
+            if(retries<3) retryAt=GetTickCount64()+250*(++retries);
             compact=false;
             redraw=true;
             return true;
