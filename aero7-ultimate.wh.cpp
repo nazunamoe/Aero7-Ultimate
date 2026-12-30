@@ -2,7 +2,7 @@
 // @id              aero7-ultimate
 // @name            Aero7 Ultimate
 // @description     Clear Aero frames for standard Windows 11 22H2+ windows
-// @version         0.4.3
+// @version         0.4.4
 // @github          https://github.com/nazunamoe/Aero7-Ultimate
 // @include         winver.exe
 // @include         charmap.exe
@@ -36,6 +36,10 @@
   $name: Glass border width (0-10)
   $name:ko-KR: 유리 테두리 두께 (0-10)
   $description: Set to 0 to keep only the native border.
+- borderOpacity: 12
+  $name: Border fill opacity (0-100)
+  $name:ko-KR: 테두리 채움 불투명도 (0-100)
+  $description: Zero leaves only the outlines.
 - reflection: 80
   $name: Glass reflection (0-100)
   $name:ko-KR: 유리 반사광 (0-100)
@@ -54,6 +58,7 @@ HANDLE stopEvent;
 HANDLE worker;
 
 bool useGlass;
+int borderWidth = 7;
 constexpr DWORD systemColor = 0xFFFFFFFF;
 struct Attribute {
     DWORD id;
@@ -65,7 +70,7 @@ struct Attribute {
 // DWMWA_SYSTEMBACKDROP_TYPE: DWMSBT_TRANSIENTWINDOW (Desktop Acrylic).
 // Leave the native caption and text colors alone so DWM can show the material.
 constexpr Attribute acrylic{38, 3, 0, L"Aero7Ultimate.Backdrop"};
-constexpr Attribute border{34, RGB(150, 150, 150), systemColor, L"Aero7Ultimate.Border"};
+constexpr Attribute border{34, 0xFFFFFFFEu, systemColor, L"Aero7Ultimate.Border"};
 constexpr Attribute caption{35, RGB(76, 76, 76), systemColor, L"Aero7Ultimate.Caption"};
 constexpr Attribute textColor{36, RGB(255, 255, 255), systemColor, L"Aero7Ultimate.Text"};
 
@@ -135,7 +140,7 @@ BOOL CALLBACK Visit(HWND window, LPARAM restore) {
             if (!SetAttribute(window, textColor, false, changed))
                 SetAttribute(window, caption, true, changed);
         }
-        SetAttribute(window, border, false, changed);
+        if (glass && borderWidth) SetAttribute(window, border, false, changed);
         SetPropW(window, modeKey, reinterpret_cast<HANDLE>(ULONG_PTR(glass ? 1 : 2)));
         Wh_Log(L"Aero7 mode=%ls", glass ? L"acrylic" : L"solid");
     }
@@ -179,7 +184,8 @@ DWORD GlassPixel(int x, int y, int w, int h, int power) {
     return alpha * 0x01010101u;
 }
 
-int borderWidth;
+
+int borderOpacity = 12;
 bool closeBevel;
 
 // Add only a translucent rim and gloss. Windows still draws the glyph,
@@ -207,8 +213,8 @@ DWORD ButtonPixel(int x, int y, int width, int height, DWORD underneath) {
     return 0x18040404;
 }
 
-// Stay inside the visible winver rectangle. The caption is the upper rail;
-// the inset line below it joins the left, right and bottom bevels.
+// Place the rails outside the DWM frame so transparent pixels reveal the
+// desktop or underlying windows, not the opaque client background.
 DWORD FramePixel(int x, int y, int w, int h, int side, int title, int power) {
     int dx = x < w - 1 - x ? x : w - 1 - x;
     int bottom = h - 1 - y;
@@ -230,31 +236,19 @@ DWORD FramePixel(int x, int y, int w, int h, int side, int title, int power) {
     }
     if (d == side - 1)
         return 0x65141414;
-    // A continuous bevel around the inner pane. Bring the outer highlight
-    // down from the caption without a second hard white stripe.
-    int across = 100 * d / side;
+    if (d == 0)
+        return 0x77777777;
+    if (!borderOpacity)
+        return 0;
     int along = bottom < dx ? 1000 * dx / w : 1000 * (y - title) / (h - title);
     int offset = along - (bottom < dx ? 300 : 155);
     if (offset < 0)
         offset = -offset;
     int shine = offset < 190 ? power * (190 - offset) * (190 - offset) / 55000 : 0;
-    int shade = 118 + across * 3 / 5 + shine;
-    int alpha = 76 + power / 4;
-    if (d == 0) {
-        shade = 255;
-        alpha = 105;
-    } else if (d == 1) {
-        shade = 212;
-        alpha = 85;
-    } else if (d == side - 2) {
-        shade = 255;
-        alpha = 108;
-    }
-    if (y < title + side && d > 0) {
-        int fade = y - title;
-        alpha = 30 + (alpha - 30) * fade / side;
-    }
-    return (DWORD(alpha) << 24) | DWORD(shade * alpha / 255) * 0x010101u;
+    int alpha = (200 + shine + 40 * d / side) * borderOpacity / 100;
+    if (alpha > 255)
+        alpha = 255;
+    return DWORD(alpha) * 0x01010101u;
 }
 
 // DWMWA_CAPTION_BUTTON_BOUNDS can include unused space on a dialog.
@@ -505,7 +499,7 @@ DWORD ClassicPixel(int x, int y, int w, int h, int id, bool active, bool zoom, i
     return 0xFF000000u | (DWORD(r) << 16) | (DWORD(g) << 8) | DWORD(b);
 }
 
-bool titleGlow, animateButtons, insetFrame;
+bool titleGlow, animateButtons, winverCaption;
 
 Buttons ReadButtons(HWND target, POINT pos, int w, int title) {
     if (!closeBevel || (GetWindowLongPtrW(target, GWL_EXSTYLE) & WS_EX_LAYOUTRTL))
@@ -599,7 +593,7 @@ bool PaintGlass(HWND target, HWND layer, POINT pos, int w, int h, int side, int 
         std::vector<unsigned char> glow;
         int glowWidth = 0;
         if (titleGlow && !(GetWindowLongPtrW(target, GWL_EXSTYLE) & WS_EX_LAYOUTRTL)) {
-            int start = insetFrame ? MulDiv(9, GetDpiForWindow(target), 96) : title + side;
+            int start = (side ? side + 1 : 0) + (winverCaption ? MulDiv(9, GetDpiForWindow(target), 96) : title);
             int limit = w - (compactMode && closeBevel ? 5 * title : title);
             for (RECT box : buttons.boxes)
                 if (box.right)
@@ -905,10 +899,10 @@ struct Reflection {
             return false;
         bool zoom = IsZoomed(target) != FALSE;
         int side = zoom ? 0 : MulDiv(borderWidth, dpi, 96);
-        int pad = insetFrame ? 0 : side;
+        int pad = side ? side + 1 : 0;
         POINT pos{frame.left + 1 - pad, frame.top + 1};
         int w = frame.right - frame.left - 2 + 2 * pad;
-        int h = side ? frame.bottom - frame.top - 2 + pad : title;
+        int h = side ? frame.bottom - frame.top - 1 + pad : title;
         // Very large windows retain the title effects without a full-size DIB.
         if (w > 0 && h > 8388608 / w) {
             pos.x += pad;
@@ -1067,11 +1061,11 @@ bool FollowMove(Reflection &fx) {
     if (FAILED(
             DwmGetWindowAttribute(fx.target, DWMWA_EXTENDED_FRAME_BOUNDS, &frame, sizeof(frame))))
         return false;
-    int pad = insetFrame ? 0 : fx.inset;
+    int pad = fx.inset ? fx.inset + 1 : 0;
     POINT pos{frame.left + 1 - pad, frame.top + 1};
     if ((pos.x == fx.last.x && pos.y == fx.last.y) ||
         frame.right - frame.left - 2 + 2 * pad != fx.width ||
-        (fx.inset && frame.bottom - frame.top - 2 + pad != fx.height) ||
+        (fx.inset && frame.bottom - frame.top - 1 + pad != fx.height) ||
         fx.maximized != bool(IsZoomed(fx.target)))
         return false;
     if (fx.compact &&
@@ -1154,11 +1148,11 @@ DWORD WINAPI Watch(void *) {
 }
 
 BOOL Wh_ModInit() {
-    Wh_Log(L"Aero7 0.4.3 init pid=%lu", GetCurrentProcessId());
+    Wh_Log(L"Aero7 0.4.4 init pid=%lu", GetCurrentProcessId());
     wchar_t path[MAX_PATH]{};
     GetModuleFileNameW(nullptr, path, MAX_PATH);
     auto base = wcsrchr(path, L'\\');
-    insetFrame = base && !_wcsicmp(base + 1, L"winver.exe");
+    winverCaption = base && !_wcsicmp(base + 1, L"winver.exe");
     compactMode = Wh_GetIntSetting(L"compactMode") != 0;
     glowStrength = Wh_GetIntSetting(L"glowStrength");
     if (glowStrength < 0)
@@ -1169,6 +1163,9 @@ BOOL Wh_ModInit() {
     animateButtons = Wh_GetIntSetting(L"animateButtons") != 0;
     useGlass = Wh_GetIntSetting(L"glass") != 0;
     closeBevel = Wh_GetIntSetting(L"closeBevel") != 0;
+    borderOpacity = Wh_GetIntSetting(L"borderOpacity");
+    if (borderOpacity < 0) borderOpacity = 0;
+    if (borderOpacity > 100) borderOpacity = 100;
     borderWidth = Wh_GetIntSetting(L"borderWidth");
     if (borderWidth < 0)
         borderWidth = 0;

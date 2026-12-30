@@ -95,6 +95,16 @@ int main(){
         assert((p&255)==((p>>8)&255) && (p&255)==((p>>16)&255));
         assert(p==ButtonPixel(43-x,y,44,24,0));
     }
+    for (auto p : {FramePixel(3,200,550,478,7,30,80),
+                   FramePixel(546,200,550,478,7,30,80),
+                   FramePixel(275,474,550,478,7,30,80)}) {
+        assert((p>>24)<=37 && (p>>24)>0 && p==(p>>24)*0x01010101u);
+    }
+    borderOpacity=0;
+    assert(!FramePixel(3,200,550,478,7,30,80));
+    assert(!FramePixel(546,200,550,478,7,30,80));
+    assert(!FramePixel(275,474,550,478,7,30,80));
+    borderOpacity=12;
     // Screenshot: 536x472 frame, 1px inset, native red starts at screen x=504.
     for (int scale : {1,2,3}) for (int buttonWidth : {31,46}) {
         int w=534*scale, h=30*scale;

@@ -16,6 +16,7 @@ static void Wh_Log(const wchar_t *message, ...) {
 static int Wh_GetIntSetting(const wchar_t *key) {
     if (!wcscmp(key, L"glowStrength") || !wcscmp(key, L"reflection"))
         return 80;
+    if (!wcscmp(key, L"borderOpacity")) return 12;
     if (!wcscmp(key, L"borderWidth"))
         return 7;
     return 1;
@@ -229,6 +230,14 @@ int main(int argc, char **) {
     bool ok = HasLayers(tid, 2);
     ok &= CheckGlow(b);
     for (auto window : {a, b}) {
+        RECT visible{}, overlay{};
+        HWND above=GetWindow(window,GW_HWNDPREV);
+        int side=MulDiv(7,GetDpiForWindow(window),96);
+        ok &= SUCCEEDED(DwmGetWindowAttribute(window,DWMWA_EXTENDED_FRAME_BOUNDS,&visible,sizeof(visible))) &&
+              GetWindowRect(above,&overlay) && overlay.left==visible.left-side &&
+              overlay.right==visible.right+side && overlay.bottom==visible.bottom+side;
+        wprintf(L"Outside frame distances %ld %ld %ld\n",visible.left-overlay.left,
+                overlay.right-visible.right,overlay.bottom-visible.bottom);
         DWORD style = 0;
         HRESULT hr = DwmGetWindowAttribute(window, 38, &style, sizeof(style));
         if (SUCCEEDED(hr))
