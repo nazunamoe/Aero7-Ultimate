@@ -2,7 +2,7 @@
 // @id              aero7-ultimate
 // @name            Aero7 Ultimate
 // @description     Clear Aero frames for standard Windows 11 22H2+ windows
-// @version         0.4.0
+// @version         0.4.1
 // @github          https://github.com/nazunamoe/Aero7-Ultimate
 // @include         winver.exe
 // @include         charmap.exe
@@ -453,7 +453,7 @@ DWORD ClassicPixel(int x, int y, int w, int h, int id, bool active, bool zoom, i
     };
     auto glyph = [&]() {
         if (id == 0)
-            return mag(v) <= 4.3 && mag(mag(u) - mag(v) * 1.18) < 1.55;
+            return mag(u) <= 4.5 && mag(v) <= 4.5 && mag(mag(u) - mag(v)) < 1.35;
         if (id == 2)
             return mag(u) <= 5 && v >= 2 && v <= 4.5;
         if (!zoom)
@@ -1045,7 +1045,7 @@ DWORD WINAPI Watch(void *) {
 }
 
 BOOL Wh_ModInit() {
-    Wh_Log(L"Aero7 0.4.0 init pid=%lu", GetCurrentProcessId());
+    Wh_Log(L"Aero7 0.4.1 init pid=%lu", GetCurrentProcessId());
     wchar_t path[MAX_PATH]{};
     GetModuleFileNameW(nullptr, path, MAX_PATH);
     auto base = wcsrchr(path, L'\\');

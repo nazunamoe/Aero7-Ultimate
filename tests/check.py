@@ -145,6 +145,20 @@ int main(){
         assert(group.keys.At(0,0)==0 && group.keys.At(group.width-1,0)==-1);
         assert(group.keys.At(0,group.height)==-1);
         assert(group.keys.boxes[0].right==(47*dpi+48)/96);
+        // Measure only the white X, excluding the offset drop shadow.
+        int bw=group.keys.boxes[0].right, bh=group.height;
+        int left=bw,right=0,top=bh,bottom=0;
+        for (int y=0;y<bh;++y) for (int x=0;x<bw;++x) {
+            if (ClassicPixel(x,y,bw,bh,0,true,false,0,false)!=0xFFFFFFFFu) continue;
+            if (x<left) left=x;
+            if (x>right) right=x;
+            if (y<top) top=y;
+            if (y>bottom) bottom=y;
+        }
+        assert(left+right==bw-1 && top+bottom==bh-1);
+        int diff=(right-left)-(bottom-top);
+        assert(diff>=-1 && diff<=1);
+        if (dpi==96) assert(right-left==8 && bottom-top==8);
         native.boxes[1]={442,0,488,30};
         native.boxes[2]={396,0,442,30};
         assert(group.Build(native,dpi,30*dpi/96,534,true));
