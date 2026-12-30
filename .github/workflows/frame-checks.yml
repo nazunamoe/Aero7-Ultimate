@@ -1,0 +1,31 @@
+name: Aero frame checks
+on: [push, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  logic:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 tests/check.py
+      - run: python3 tests/focus.py
+  native:
+    runs-on: windows-2025
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Compile Windows test
+        run: g++ -std=c++20 -static tests/win32.cpp -ldwmapi -luser32 -lgdi32 -o smoke.exe
+      - name: Check native frame lifecycle where Desktop Acrylic is available
+        shell: pwsh
+        run: |
+          if (-not [Environment]::UserInteractive) {
+            Write-Warning "No interactive session for native DWM verification"
+            exit 0
+          }
+          .\smoke.exe
+          exit $LASTEXITCODE
