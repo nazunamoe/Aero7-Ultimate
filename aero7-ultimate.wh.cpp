@@ -2,7 +2,7 @@
 // @id              aero7-ultimate
 // @name            Aero7 Ultimate
 // @description     Clear Aero frames for standard Windows 11 22H2+ windows
-// @version         0.4.2
+// @version         0.4.3
 // @github          https://github.com/nazunamoe/Aero7-Ultimate
 // @include         winver.exe
 // @include         charmap.exe
@@ -26,6 +26,9 @@
 - titleGlow: true
   $name: White caption glow
   $name:ko-KR: 제목 글자 주변 흰 광택
+- glowStrength: 80
+  $name: Title glow intensity (0-100)
+  $name:ko-KR: 제목 발광 강도 (0-100)
 - animateButtons: true
   $name: Animate button highlights
   $name:ko-KR: 버튼 강조 애니메이션
@@ -44,6 +47,7 @@
 #include <dwmapi.h>
 #include <initializer_list>
 #include <map>
+#include <vector>
 
 namespace {
 HANDLE stopEvent;
@@ -210,14 +214,14 @@ DWORD FramePixel(int x, int y, int w, int h, int side, int title, int power) {
     int bottom = h - 1 - y;
     if (y < title) {
         if (side && y == title - 1 && dx >= side)
-            return 0x99999999;
+            return 0x55555555;
         return power ? GlassPixel(x, y, w, title, power) : 0;
     }
     if (!side)
         return 0;
     int d = dx < bottom ? dx : bottom;
     if (d >= side)
-        return y == title ? 0x93151515 : 0;
+        return y == title ? 0x65141414 : 0;
     int radius = title / 4;
     if (dx < radius && bottom < radius) {
         int a = radius - dx, b = radius - bottom;
@@ -225,18 +229,31 @@ DWORD FramePixel(int x, int y, int w, int h, int side, int title, int power) {
             return 0;
     }
     if (d == side - 1)
-        return 0x93151515;
-    if (d == 0 || d == side - 2)
-        return 0xCBCBCBCB;
-    // Continue the title's neutral highlights along the rails and bottom.
-    int shade = 116 + 56 * d / side + 28 * (h - y) / h;
-    int position = bottom < dx ? 1000 * dx / w : 1000 * (y - title) / (h - title);
-    int offset = position - (bottom < dx ? 280 : 165);
+        return 0x65141414;
+    // A continuous bevel around the inner pane. Bring the outer highlight
+    // down from the caption without a second hard white stripe.
+    int across = 100 * d / side;
+    int along = bottom < dx ? 1000 * dx / w : 1000 * (y - title) / (h - title);
+    int offset = along - (bottom < dx ? 300 : 155);
     if (offset < 0)
         offset = -offset;
-    if (offset < 150)
-        shade += power * (150 - offset) * (150 - offset) / 42000;
-    int alpha = 99 + power / 5;
+    int shine = offset < 190 ? power * (190 - offset) * (190 - offset) / 55000 : 0;
+    int shade = 118 + across * 3 / 5 + shine;
+    int alpha = 76 + power / 4;
+    if (d == 0) {
+        shade = 255;
+        alpha = 105;
+    } else if (d == 1) {
+        shade = 212;
+        alpha = 85;
+    } else if (d == side - 2) {
+        shade = 255;
+        alpha = 108;
+    }
+    if (y < title + side && d > 0) {
+        int fade = y - title;
+        alpha = 30 + (alpha - 30) * fade / side;
+    }
     return (DWORD(alpha) << 24) | DWORD(shade * alpha / 255) * 0x010101u;
 }
 
@@ -275,16 +292,36 @@ DWORD Light(DWORD pixel, int opacity, bool red) {
     return over(24, 255) | over(16, 255) | over(8, red ? 65 : 255) | over(0, red ? 25 : 255);
 }
 
-// Soft capsule following the measured caption. Keep the glyph cores readable.
-int Halo(int x, int y, int start, int end, int title, int strength) {
-    if (end <= start || !strength)
-        return 0;
-    double dx = x < start ? start - x : x > end ? x - end : 0;
-    double dy = y + 0.5 - title * 0.5;
-    double d = (dx * dx + 3.0 * dy * dy) / (title * title * 0.65);
-    if (d >= 1)
-        return 0;
-    return int(strength * (0.27 + 2.6 * d) * (1 - d) * (1 - d));
+// Two separable box passes spread the actual glyph coverage. Work only on
+// the title mask, never on the client area or the desktop behind the window.
+void GlowMask(const unsigned char *ink, int w, int h, int radius, int strength,
+              std::vector<unsigned char> &glow) {
+    glow.assign(ink, ink + w * h);
+    std::vector<unsigned char> tmp(w * h);
+    auto pass = [&](int len, int rows, int step, int stride) {
+        for (int line = 0; line < rows; ++line) {
+            int base = line * stride, sum = 0;
+            for (int i = -radius; i < len; ++i) {
+                if (i + radius < len)
+                    sum += glow[base + (i + radius) * step];
+                if (i > radius)
+                    sum -= glow[base + (i - radius - 1) * step];
+                if (i >= 0)
+                    tmp[base + i * step] = (sum + radius) / (2 * radius + 1);
+            }
+        }
+        glow.swap(tmp);
+    };
+    for (int i = 0; i < 2; ++i) {
+        pass(w, h, 1, w);
+        pass(h, w, w, 1);
+    }
+    for (int i = 0; i < w * h; ++i) {
+        int a = glow[i] * strength / 32;
+        if (a > 190)
+            a = 190;
+        glow[i] = a * (255 - ink[i]) / 255;
+    }
 }
 
 struct Buttons {
@@ -498,25 +535,48 @@ Buttons ReadButtons(HWND target, POINT pos, int w, int title) {
     return result;
 }
 
-int CaptionLength(HWND target, HDC dc) {
+bool compactMode;
+int glowStrength;
+int CaptionMask(HWND target, HDC dc, DWORD *pixels, int stride, int start, int limit, int title,
+                bool active, std::vector<unsigned char> &glow) {
+    if (start >= limit || !glowStrength)
+        return 0;
     wchar_t text[512]{};
     int n = InternalGetWindowText(target, text, 512);
-    if (!n)
-        return 0;
     NONCLIENTMETRICSW metrics{};
     metrics.cbSize = sizeof(metrics);
-    if (!SystemParametersInfoForDpi(SPI_GETNONCLIENTMETRICS, sizeof(metrics), &metrics, 0,
-                                    GetDpiForWindow(target)))
+    if (!n || !SystemParametersInfoForDpi(SPI_GETNONCLIENTMETRICS, sizeof(metrics), &metrics, 0,
+                                          GetDpiForWindow(target)))
         return 0;
+    metrics.lfCaptionFont.lfQuality = ANTIALIASED_QUALITY;
     HFONT font = CreateFontIndirectW(&metrics.lfCaptionFont);
     if (!font)
         return 0;
     auto old = SelectObject(dc, font);
     SIZE size{};
     GetTextExtentPoint32W(dc, text, n, &size);
+    int radius = (title + 3) / 7;
+    int width = start + size.cx + 2 * radius + 2;
+    if (width > limit)
+        width = limit;
+    RECT r{start, 0, limit, title};
+    for (int y = 0; y < title; ++y)
+        ZeroMemory(pixels + y * stride, width * sizeof(DWORD));
+    SetBkMode(dc, TRANSPARENT);
+    SetTextColor(dc, RGB(255, 255, 255));
+    int drawn =
+        DrawTextW(dc, text, n, &r, DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS);
+    GdiFlush();
     SelectObject(dc, old);
     DeleteObject(font);
-    return size.cx;
+    if (!drawn)
+        return 0;
+    std::vector<unsigned char> ink(width * title);
+    for (int y = 0; y < title; ++y)
+        for (int x = 0; x < width; ++x)
+            ink[y * width + x] = pixels[y * stride + x] & 255;
+    GlowMask(ink.data(), width, title, radius, active ? glowStrength : glowStrength * 2 / 3, glow);
+    return width;
 }
 
 bool PaintGlass(HWND target, HWND layer, POINT pos, int w, int h, int side, int title,
@@ -536,6 +596,16 @@ bool PaintGlass(HWND target, HWND layer, POINT pos, int w, int h, int side, int 
     bool ok = false;
     if (old) {
         auto pixels = static_cast<DWORD *>(bits);
+        std::vector<unsigned char> glow;
+        int glowWidth = 0;
+        if (titleGlow && !(GetWindowLongPtrW(target, GWL_EXSTYLE) & WS_EX_LAYOUTRTL)) {
+            int start = insetFrame ? MulDiv(9, GetDpiForWindow(target), 96) : title + side;
+            int limit = w - (compactMode && closeBevel ? 5 * title : title);
+            for (RECT box : buttons.boxes)
+                if (box.right)
+                    limit = box.left - title / 3;
+            glowWidth = CaptionMask(target, dc, pixels, w, start, limit, title, active, glow);
+        }
         int power = active ? intensity : intensity * 2 / 3;
         for (int y = 0; y < h; ++y) {
             if (y > title && y < h - side) {
@@ -548,21 +618,9 @@ bool PaintGlass(HWND target, HWND layer, POINT pos, int w, int h, int side, int 
             for (int x = 0; x < w; ++x)
                 pixels[y * w + x] = FramePixel(x, y, w, h, side, title, power);
         }
-        if (titleGlow && !(GetWindowLongPtrW(target, GWL_EXSTYLE) & WS_EX_LAYOUTRTL)) {
-            int start = (insetFrame ? title / 3 : title + side);
-            int length = CaptionLength(target, dc);
-            int limit = w - title;
-            for (RECT box : buttons.boxes)
-                if (box.right)
-                    limit = box.left - title / 3;
-            int end = start + length < limit ? start + length : limit;
-            for (int y = 0; y < title; ++y)
-                for (int x = 0; x < limit && x < end + title; ++x) {
-                    int a = Halo(x, y, start, end, title, active ? 100 : 65);
-                    if (a)
-                        pixels[y * w + x] = Light(pixels[y * w + x], a, false);
-                }
-        }
+        for (int y = 1; y < title - 1; ++y)
+            for (int x = 1; x < glowWidth; ++x)
+                pixels[y * w + x] = Light(pixels[y * w + x], glow[y * glowWidth + x], false);
         ShadeButtons(pixels, w, title, buttons, active);
         POINT origin{};
         SIZE size{w, h};
@@ -588,7 +646,6 @@ bool CanDecorate(HWND window) {
            !cloaked;
 }
 
-bool compactMode;
 struct Strip {
     HWND hwnd{}, target{};
     Compact shape{};
@@ -996,54 +1053,61 @@ BOOL CALLBACK Collect(HWND window, LPARAM data) {
 // Out-of-context WinEvents run on the thread that installed the hook.
 // Coalesce bursts without doing any window management inside the callback.
 HWND movedWindow{};
-void CALLBACK LocationChanged(HWINEVENTHOOK, DWORD, HWND hwnd, LONG object, LONG child,
-                              DWORD, DWORD) {
+void CALLBACK LocationChanged(HWINEVENTHOOK, DWORD, HWND hwnd, LONG object, LONG child, DWORD,
+                              DWORD) {
     if (hwnd && object == OBJID_WINDOW && child == CHILDID_SELF)
         movedWindow = hwnd;
 }
 
 bool FollowMove(Reflection &fx) {
     if (!fx.layer || !IsWindowVisible(fx.layer) || !CanDecorate(fx.target) ||
-        GetWindow(fx.target,GW_HWNDPREV)!=fx.layer) return false;
-    RECT frame{};
-    if (FAILED(DwmGetWindowAttribute(fx.target,DWMWA_EXTENDED_FRAME_BOUNDS,&frame,sizeof(frame))))
+        GetWindow(fx.target, GW_HWNDPREV) != fx.layer)
         return false;
-    int pad=insetFrame ? 0 : fx.inset;
-    POINT pos{frame.left+1-pad,frame.top+1};
-    if ((pos.x==fx.last.x && pos.y==fx.last.y) ||
-        frame.right-frame.left-2+2*pad!=fx.width ||
-        (fx.inset && frame.bottom-frame.top-2+pad!=fx.height) ||
-        fx.maximized!=bool(IsZoomed(fx.target))) return false;
-    if (fx.compact && (!IsWindowVisible(fx.strip.hwnd) ||
-                       GetWindow(fx.layer,GW_HWNDPREV)!=fx.strip.hwnd)) return false;
-    constexpr UINT flags=SWP_NOACTIVATE|SWP_NOZORDER|SWP_NOSIZE|SWP_NOOWNERZORDER;
-    HDWP batch=BeginDeferWindowPos(fx.compact ? 2 : 1);
-    if (batch) batch=DeferWindowPos(batch,fx.layer,nullptr,pos.x,pos.y,0,0,flags);
+    RECT frame{};
+    if (FAILED(
+            DwmGetWindowAttribute(fx.target, DWMWA_EXTENDED_FRAME_BOUNDS, &frame, sizeof(frame))))
+        return false;
+    int pad = insetFrame ? 0 : fx.inset;
+    POINT pos{frame.left + 1 - pad, frame.top + 1};
+    if ((pos.x == fx.last.x && pos.y == fx.last.y) ||
+        frame.right - frame.left - 2 + 2 * pad != fx.width ||
+        (fx.inset && frame.bottom - frame.top - 2 + pad != fx.height) ||
+        fx.maximized != bool(IsZoomed(fx.target)))
+        return false;
+    if (fx.compact &&
+        (!IsWindowVisible(fx.strip.hwnd) || GetWindow(fx.layer, GW_HWNDPREV) != fx.strip.hwnd))
+        return false;
+    constexpr UINT flags = SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOSIZE | SWP_NOOWNERZORDER;
+    HDWP batch = BeginDeferWindowPos(fx.compact ? 2 : 1);
+    if (batch)
+        batch = DeferWindowPos(batch, fx.layer, nullptr, pos.x, pos.y, 0, 0, flags);
     if (batch && fx.compact)
-        batch=DeferWindowPos(batch,fx.strip.hwnd,nullptr,frame.right-1-fx.strip.stripWidth,
-                             frame.top+1,0,0,flags);
-    if (!batch || !EndDeferWindowPos(batch)) return false;
-    fx.last=pos;
-    fx.strip.frameOrigin={frame.right,frame.top};
+        batch = DeferWindowPos(batch, fx.strip.hwnd, nullptr, frame.right - 1 - fx.strip.stripWidth,
+                               frame.top + 1, 0, 0, flags);
+    if (!batch || !EndDeferWindowPos(batch))
+        return false;
+    fx.last = pos;
+    fx.strip.frameOrigin = {frame.right, frame.top};
     return true;
 }
 
 DWORD WINAPI Watch(void *) {
     SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     Layers layers;
-    movedWindow=nullptr;
-    HWINEVENTHOOK locationHook=SetWinEventHook(EVENT_OBJECT_LOCATIONCHANGE,
-        EVENT_OBJECT_LOCATIONCHANGE,nullptr,LocationChanged,GetCurrentProcessId(),0,
-        WINEVENT_OUTOFCONTEXT|WINEVENT_SKIPOWNTHREAD);
-    Wh_Log(L"Aero7 motion notifications=%d",int(locationHook!=nullptr));
+    movedWindow = nullptr;
+    HWINEVENTHOOK locationHook = SetWinEventHook(
+        EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_LOCATIONCHANGE, nullptr, LocationChanged,
+        GetCurrentProcessId(), 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNTHREAD);
+    Wh_Log(L"Aero7 motion notifications=%d", int(locationHook != nullptr));
     ULONGLONG nextScan = 0;
     while (WaitForSingleObject(stopEvent, 0) == WAIT_TIMEOUT) {
         MSG msg;
         while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE))
             DispatchMessageW(&msg);
-        auto moving=layers.find(movedWindow);
-        movedWindow=nullptr;
-        if (moving!=layers.end()) FollowMove(moving->second);
+        auto moving = layers.find(movedWindow);
+        movedWindow = nullptr;
+        if (moving != layers.end())
+            FollowMove(moving->second);
         ULONGLONG now = GetTickCount64();
         if (now >= nextScan) {
             for (auto &entry : layers)
@@ -1078,7 +1142,8 @@ DWORD WINAPI Watch(void *) {
         }
         MsgWaitForMultipleObjects(1, &stopEvent, FALSE, visible ? 16 : 150, QS_ALLINPUT);
     }
-    if(locationHook) UnhookWinEvent(locationHook);
+    if (locationHook)
+        UnhookWinEvent(locationHook);
     for (auto &entry : layers) {
         entry.second.strip.Destroy();
         if (entry.second.layer)
@@ -1089,12 +1154,17 @@ DWORD WINAPI Watch(void *) {
 }
 
 BOOL Wh_ModInit() {
-    Wh_Log(L"Aero7 0.4.2 init pid=%lu", GetCurrentProcessId());
+    Wh_Log(L"Aero7 0.4.3 init pid=%lu", GetCurrentProcessId());
     wchar_t path[MAX_PATH]{};
     GetModuleFileNameW(nullptr, path, MAX_PATH);
     auto base = wcsrchr(path, L'\\');
     insetFrame = base && !_wcsicmp(base + 1, L"winver.exe");
     compactMode = Wh_GetIntSetting(L"compactMode") != 0;
+    glowStrength = Wh_GetIntSetting(L"glowStrength");
+    if (glowStrength < 0)
+        glowStrength = 0;
+    if (glowStrength > 100)
+        glowStrength = 100;
     titleGlow = Wh_GetIntSetting(L"titleGlow") != 0;
     animateButtons = Wh_GetIntSetting(L"animateButtons") != 0;
     useGlass = Wh_GetIntSetting(L"glass") != 0;

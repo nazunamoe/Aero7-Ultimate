@@ -14,7 +14,7 @@ static void Wh_Log(const wchar_t *message, ...) {
     wprintf(L"\n");
 }
 static int Wh_GetIntSetting(const wchar_t *key) {
-    if (!wcscmp(key, L"reflection"))
+    if (!wcscmp(key, L"glowStrength") || !wcscmp(key, L"reflection"))
         return 80;
     if (!wcscmp(key, L"borderWidth"))
         return 7;
@@ -130,40 +130,76 @@ static bool ClickControl(HWND target, DWORD tid, int index) {
 
 // Measure API-visible geometry only, not compositor or monitor latency.
 static bool MeasureFollow(HWND target, DWORD tid) {
-    HWND layer=GetWindow(target,GW_HWNDPREV);
-    HWND strip=GetWindow(layer,GW_HWNDPREV);
-    if(!strip || GetWindowThreadProcessId(strip,nullptr)!=tid) return false;
-    RECT start{},glass{},controls{};
-    if(!GetWindowRect(target,&start)||!GetWindowRect(layer,&glass)||!GetWindowRect(strip,&controls))
+    HWND layer = GetWindow(target, GW_HWNDPREV);
+    HWND strip = GetWindow(layer, GW_HWNDPREV);
+    if (!strip || GetWindowThreadProcessId(strip, nullptr) != tid)
         return false;
-    LARGE_INTEGER freq{},begin{},end{};
+    RECT start{}, glass{}, controls{};
+    if (!GetWindowRect(target, &start) || !GetWindowRect(layer, &glass) ||
+        !GetWindowRect(strip, &controls))
+        return false;
+    LARGE_INTEGER freq{}, begin{}, end{};
     QueryPerformanceFrequency(&freq);
     double samples[40]{};
-    for(int i=0;i<40;++i) {
-        int dx=(i%2 ? -1 : 1)*(i+1),dy=i%8;
+    for (int i = 0; i < 40; ++i) {
+        int dx = (i % 2 ? -1 : 1) * (i + 1), dy = i % 8;
         QueryPerformanceCounter(&begin);
-        if(!SetWindowPos(target,nullptr,start.left+dx,start.top+dy,0,0,
-                         SWP_NOZORDER|SWP_NOACTIVATE|SWP_NOSIZE)) return false;
-        for(;;) {
+        if (!SetWindowPos(target, nullptr, start.left + dx, start.top + dy, 0, 0,
+                          SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOSIZE))
+            return false;
+        for (;;) {
             MSG msg{};
-            while(PeekMessageW(&msg,nullptr,0,0,PM_REMOVE)) DispatchMessageW(&msg);
-            RECT a{},b{};
-            GetWindowRect(layer,&a);
-            GetWindowRect(strip,&b);
+            while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE))
+                DispatchMessageW(&msg);
+            RECT a{}, b{};
+            GetWindowRect(layer, &a);
+            GetWindowRect(strip, &b);
             QueryPerformanceCounter(&end);
-            samples[i]=1000.0*(end.QuadPart-begin.QuadPart)/freq.QuadPart;
-            if(a.left==glass.left+dx && a.top==glass.top+dy &&
-               b.left==controls.left+dx && b.top==controls.top+dy) break;
-            if(samples[i]>500) return false;
+            samples[i] = 1000.0 * (end.QuadPart - begin.QuadPart) / freq.QuadPart;
+            if (a.left == glass.left + dx && a.top == glass.top + dy &&
+                b.left == controls.left + dx && b.top == controls.top + dy)
+                break;
+            if (samples[i] > 500)
+                return false;
             SwitchToThread();
         }
     }
-    std::sort(samples,samples+40);
-    wprintf(L"Geometry n=40 median=%.3fms p95=%.3fms max=%.3fms\n",
-            (samples[19]+samples[20])/2,samples[37],samples[39]);
-    SetWindowPos(target,nullptr,start.left,start.top,0,0,SWP_NOZORDER|SWP_NOACTIVATE|SWP_NOSIZE);
+    std::sort(samples, samples + 40);
+    wprintf(L"Geometry n=40 median=%.3fms p95=%.3fms max=%.3fms\n", (samples[19] + samples[20]) / 2,
+            samples[37], samples[39]);
+    SetWindowPos(target, nullptr, start.left, start.top, 0, 0,
+                 SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOSIZE);
     Pump(150);
     return true;
+}
+
+static bool CheckGlow(HWND target) {
+    BITMAPINFO info{};
+    info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    info.bmiHeader.biWidth = 480;
+    info.bmiHeader.biHeight = -32;
+    info.bmiHeader.biPlanes = 1;
+    info.bmiHeader.biBitCount = 32;
+    HDC dc = CreateCompatibleDC(nullptr);
+    if (!dc)
+        return false;
+    void *bits = nullptr;
+    HBITMAP bmp = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &bits, nullptr, 0);
+    auto old = bmp ? SelectObject(dc, bmp) : nullptr;
+    std::vector<unsigned char> glow;
+    int count = 0;
+    if (old) {
+        CaptionMask(target, dc, static_cast<DWORD *>(bits), 480, 9, 360, 32, true, glow);
+        for (auto alpha : glow)
+            if (alpha > 10)
+                ++count;
+        SelectObject(dc, old);
+    }
+    if (bmp)
+        DeleteObject(bmp);
+    DeleteDC(dc);
+    wprintf(L"Caption glow pixels %d\n", count);
+    return count > 100;
 }
 
 int main(int argc, char **) {
@@ -191,6 +227,7 @@ int main(int argc, char **) {
     DWORD tid = GetThreadId(worker);
     Pump(1600);
     bool ok = HasLayers(tid, 2);
+    ok &= CheckGlow(b);
     for (auto window : {a, b}) {
         DWORD style = 0;
         HRESULT hr = DwmGetWindowAttribute(window, 38, &style, sizeof(style));
@@ -202,7 +239,7 @@ int main(int argc, char **) {
     ok &= CheckButtons(b, 1);
     ShowWindow(b, SW_HIDE);
     Pump(700);
-    ok &= MeasureFollow(a,tid);
+    ok &= MeasureFollow(a, tid);
     ok &= ClickControl(a, tid, 1) && IsZoomed(a);
     ok &= HasLayers(tid, 1);
     ok &= CheckButtons(a, 3);

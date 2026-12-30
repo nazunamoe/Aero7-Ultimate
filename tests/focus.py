@@ -4,7 +4,7 @@ import subprocess
 import tempfile
 
 src = (Path(__file__).resolve().parents[1] / "aero7-ultimate.wh.cpp").read_text()
-logic = src[src.index("bool CanDecorate"):src.index("bool compactMode")] + r"""
+logic = src[src.index("bool CanDecorate"):src.index("struct Strip {")] + r"""
 using ULONGLONG=unsigned long long;
 ULONGLONG GetTickCount64(){return 10;}
 bool compactMode=false;

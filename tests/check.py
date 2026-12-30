@@ -8,6 +8,7 @@ callback = src[src.index("bool useGlass;"):src.index("bool titleGlow")]
 mock = r"""
 #include <cassert>
 #include <map>
+#include <vector>
 #include <string>
 #include <cstdint>
 #define CALLBACK
@@ -136,7 +137,14 @@ int main(){
         for(int i=0;i<10;++i) layout.Animate(-1,false);
         assert(!layout.heat[0] && layout.pressed==-1);
     }
-    assert(Halo(20,15,10,120,30,100)>0 && !Halo(200,15,10,120,30,100));
+    unsigned char ink[90*30]{};
+    for(int y=8;y<22;++y) for(int x:{10,11,60,61}) ink[y*90+x]=255;
+    std::vector<unsigned char> glow;
+    GlowMask(ink,90,30,4,80,glow);
+    assert(!glow[15*90+10] && glow[15*90+12]>glow[15*90+17]);
+    assert(!glow[15*90+35] && glow[15*90+59]>0);
+    GlowMask(ink,90,30,4,0,glow);
+    for(auto a:glow) assert(!a);
     for (int dpi : {96,120,144,192}) {
         Buttons native{};
         native.boxes[0]={488,0,534,30};

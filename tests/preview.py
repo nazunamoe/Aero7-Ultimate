@@ -8,12 +8,16 @@ src = (root / "aero7-ultimate.wh.cpp").read_text()
 renderer = src[src.index("DWORD GlassPixel"):src.index("bool titleGlow")]
 code = r"""
 #include <cstdio>
+#include <vector>
 #include <cstdint>
 using DWORD=uint32_t;
 struct RECT { int left,top,right,bottom; };
 """ + renderer + r"""
 int main() {
     constexpr int w=534,h=30;
+    unsigned char ink[w*h]{};
+    if(fread(ink,1,w*h,stdin)!=w*h) return 1;
+    std::vector<unsigned char> glow;
     printf("P3\n534 150\n255\n");
     for (int state=0;state<4;++state) {
         auto b=MeasureButtons(w,h,[&](int x,int){
@@ -24,9 +28,10 @@ int main() {
         group.Build(b,96,h,w,state==3);
         for(int step=0;step<5;++step) group.keys.Animate(state>=2?0:-1,state==3);
         DWORD pix[w*h]{};
+        GlowMask(ink,w,h,4,state?80:53,glow);
         for(int y=0;y<h;++y) for(int x=0;x<w;++x) {
             auto px=GlassPixel(x,y,w,h,80);
-            pix[y*w+x]=Light(px,Halo(x,y,9,112,30,state?100:65),false);
+            pix[y*w+x]=Light(px,glow[y*w+x],false);
         }
 
         for(int y=0;y<(state==3?h:h+10);++y) for(int x=0;x<w;++x) {
@@ -52,7 +57,9 @@ int main() {
 with tempfile.TemporaryDirectory() as temp:
     exe = Path(temp) / 'render'
     subprocess.run(['g++','-std=c++17','-x','c++','-','-o',exe],input=code,text=True,check=True)
-    subprocess.run(['convert','ppm:-', '-font', 'DejaVu-Sans', '-pointsize','12',
+    mask=subprocess.check_output(['convert','-size','534x30','xc:black','-font','DejaVu-Sans',
+        '-pointsize','12','-fill','white','-draw',"text 9,19 'Aero7 Ultimate'",'-depth','8','gray:-'])
+    subprocess.run(['convert','ppm:-' , '-font', 'DejaVu-Sans', '-pointsize','12',
                     '-fill','#171717','-draw'," ".join(
                     f"text 9,{19+i*40} 'Aero7 Ultimate'" for i in range(4)),
-                    str(root/'docs'/'caption.png')],input=subprocess.check_output([exe]),check=True)
+                    str(root/'docs'/'caption.png')],input=subprocess.check_output([exe],input=mask),check=True)
