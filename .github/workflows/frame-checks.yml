@@ -20,6 +20,7 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
       - name: Measure v0.4.1 with the same harness
+        if: github.event_name == 'workflow_dispatch'
         shell: pwsh
         run: |
           if (-not [Environment]::UserInteractive) { exit 0 }

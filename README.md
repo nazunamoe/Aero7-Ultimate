@@ -1,4 +1,4 @@
-# Aero7 Ultimate · v0.4.1
+# Aero7 Ultimate · v0.4.2
 
 Windows 11 22H2 이상의 표준 Win32 창에 무색 아크릴과 Windows 7 스타일 유리 프레임을 더하는 실험용 Windhawk 모드입니다. 기본 대상은 Windows 정보(`winver.exe`), 문자표(`charmap.exe`), 7-Zip 파일 관리자(`7zFM.exe`)입니다.
 
@@ -9,7 +9,7 @@ Windows 11 22H2 이상의 표준 Win32 창에 무색 아크릴과 Windows 7 스�
 ## 설치
 
 1. Windows 설정 → 개인 설정 → 색에서 투명 효과를 켭니다.
-2. Windhawk 편집기에서 기존 Aero7 모드 코드를 [v0.4.1 소스](aero7-ultimate.wh.cpp) 전체로 교체하고 컴파일합니다. 이전 버전과 동시에 실행하지 마세요.
+2. Windhawk 편집기에서 기존 Aero7 모드 코드를 [v0.4.2 소스](aero7-ultimate.wh.cpp) 전체로 교체하고 컴파일합니다. 이전 버전과 동시에 실행하지 마세요.
 3. 모드를 켜고 대상 앱을 다시 엽니다. 다른 표준 Win32 앱은 Windhawk 고급 설정에서 해당 실행 파일을 포함 목록에 추가할 수 있습니다. 적용을 원하지 않는 앱은 제외 목록에 넣습니다.
 4. 원래 스타일로 돌리려면 모드를 끕니다. 모드는 이전 DWM 속성을 복원하며, 원래 값을 읽지 못한 경우 시스템 기본값을 사용합니다. 창을 다시 열어도 기존 장식이 남지 않습니다.
 
@@ -47,3 +47,16 @@ Windows 11 22H2 이상의 표준 Win32 창에 무색 아크릴과 Windows 7 스�
 - 실제 Windows 11에서는 100%, 125%, 150%, 200% 배율에서 버튼 경계, 클릭 후 바깥에서 놓기, Alt+Tab, 창 이동, 최대화, 다중 모니터, 모드 해제를 비교합니다. [Windows Server 2025 자동 검사](https://github.com/nazunamoe/Aero7-Ultimate/actions/runs/52659640520)에서는 테스트 창에 마우스 메시지를 보내 동작을 확인했습니다. Windows 11의 실제 Windhawk 환경에서 외관과 물리 마우스 동작은 검증 전입니다.
 
 [변경 기록](CHANGELOG.md) · [버전 태그](https://github.com/nazunamoe/Aero7-Ultimate/tags)
+
+## 창 이동 지연
+
+v0.4.2는 현재 프로세스의 창 위치 변경 알림을 받아 프레임과 버튼을 한 번에 이동합니다. 알림이 누락되면 기존 주기 검사에서 위치를 바로잡습니다.
+
+[Windows Server 2025 비교 실행](https://github.com/nazunamoe/Aero7-Ultimate/actions/runs/52660535138)에서 같은 테스트 창을 버전별로 40번 이동했습니다. SetWindowPos 호출 직전부터 두 장식 창의 좌표가 모두 맞을 때까지 측정한 값입니다.
+
+| 버전 | 중앙값 | 95백분위 | 최댓값 |
+|---|---:|---:|---:|
+| 0.4.1 | 17.836ms | 29.175ms | 31.692ms |
+| 0.4.2 | 0.382ms | 0.474ms | 0.502ms |
+
+실제 마우스 입력, 화면 합성, 디스플레이 출력, 크기 변경에 따른 재렌더링은 측정 범위에서 제외됩니다. 실제 Windows 11 환경에 따라 결과가 달라질 수 있습니다.
