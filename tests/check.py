@@ -4,7 +4,7 @@ import subprocess
 import tempfile
 
 src = (Path(__file__).resolve().parents[1] / "aero7-ultimate.wh.cpp").read_text()
-callback = src[src.index("bool useGlass;"):src.index("DWORD WINAPI Watch")]
+callback = src[src.index("bool useGlass;"):src.index("bool PaintGlass")]
 mock = r"""
 #include <cassert>
 #include <map>
@@ -51,6 +51,16 @@ void RedrawWindow(HWND,void*,void*,int){}
 """
 checks = r"""
 int main(){
+    for (int power : {0, 80, 100}) {
+        for (int y=0; y<31; ++y) for (int x=0; x<534; ++x) {
+            DWORD pixel=GlassPixel(x,y,534,31,power);
+            if (!power) assert(pixel==0);
+            for (int shift : {0,8,16})
+                assert(((pixel>>shift)&255) <= (pixel>>24));
+        }
+    }
+    assert(GlassPixel(0,0,534,31,100)==0);
+    assert(GlassPixel(160,10,534,31,80)>GlassPixel(290,10,534,31,80));
     auto before=values;
     useGlass=true;
     pid=2;Visit(1,0);pid=1;

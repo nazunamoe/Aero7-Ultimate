@@ -2,10 +2,10 @@
 // @id              aero7-ultimate
 // @name            Aero7 Ultimate
 // @description     Acrylic title bar for Windows 11 22H2+ (winver preview)
-// @version         0.2.0
+// @version         0.2.1
 // @github          https://github.com/nazunamoe/Aero7-Ultimate
 // @include         winver.exe
-// @compilerOptions -ldwmapi -luser32
+// @compilerOptions -ldwmapi -luser32 -lgdi32
 // ==/WindhawkMod==
 
 // ==WindhawkModSettings==
@@ -14,6 +14,10 @@
   $name: Acrylic title bar
   $name:ko-KR: 아크릴 제목 표시줄
   $description: Disable to use a solid blue caption.
+- reflection: 80
+  $name: Glass reflection (0-100)
+  $name:ko-KR: 유리 반사광 (0-100)
+  $description: Set to 0 for plain Acrylic.
 */
 // ==/WindhawkModSettings==
 
@@ -107,19 +111,136 @@ BOOL CALLBACK Visit(HWND window, LPARAM restore) {
     return TRUE;
 }
 
+int intensity;
+
+// Premultiplied BGRA for UpdateLayeredWindow. Soften over native text and X.
+DWORD GlassPixel(int x, int y, int w, int h, int power) {
+    int u = 1000 * x / w, v = 1000 * y / h;
+    int diagonal = u + 700 * y / w;
+    int edge = x < w - 1 - x ? x : w - 1 - x;
+    int radius = h / 4;
+    if (edge < radius && y < radius &&
+        (radius-edge)*(radius-edge) + (radius-y)*(radius-y) > radius*radius) return 0;
+    int light = v < 470 ? 140 - v / 4 : (v - 470) / 7;
+    if (diagonal >= 300 && diagonal < 415) light += (415-diagonal);
+    if (diagonal >= 433 && diagonal < 456) light += 85;
+    if (diagonal >= 675 && diagonal < 745) light += (745-diagonal);
+    if (light > 235) light = 235;
+    int r = 38 + light * 217 / 255, g = 148 + light * 107 / 255, b = 240;
+    int a = 102 + light / 3;
+    if (y == 0 || edge == 0) { r = g = b = 255; a = 190; }
+    else if (y == h-1) { r = 34; g = 99; b = 159; a = 145; }
+    else if (u < 260 || w-x <= 2*h) a /= 3;
+    a = a * power / 100;
+    return (DWORD(a) << 24) | ((r*a/255) << 16) | ((g*a/255) << 8) | (b*a/255);
+}
+
+bool PaintGlass(HWND layer, POINT pos, int w, int h) {
+    BITMAPINFO info{};
+    info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    info.bmiHeader.biWidth = w;
+    info.bmiHeader.biHeight = -h;
+    info.bmiHeader.biPlanes = 1;
+    info.bmiHeader.biBitCount = 32;
+    HDC dc = CreateCompatibleDC(nullptr);
+    if (!dc) return false;
+    void* bits = nullptr;
+    HBITMAP bmp = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &bits, nullptr, 0);
+    HGDIOBJ old = bmp ? SelectObject(dc, bmp) : nullptr;
+    bool ok = false;
+    if (old) {
+        auto pixels = static_cast<DWORD*>(bits);
+        for (int y = 0; y < h; ++y)
+            for (int x = 0; x < w; ++x)
+                pixels[y*w+x] = GlassPixel(x, y, w, h, intensity);
+        POINT origin{};
+        SIZE size{w,h};
+        BLENDFUNCTION blend{AC_SRC_OVER,0,255,AC_SRC_ALPHA};
+        ok = UpdateLayeredWindow(layer, nullptr, &pos, &size, dc, &origin,
+                                 0, &blend, ULW_ALPHA);
+        SelectObject(dc, old);
+    }
+    if (bmp) DeleteObject(bmp);
+    DeleteDC(dc);
+    return ok;
+}
+
+// Only decorate the active winver dialog. Keep the layer on the worker's
+// message queue and out of the topmost band.
+struct Reflection {
+    HWND layer{};
+    int width{}, height{};
+    POINT last{};
+    bool Update() {
+        HWND target = GetForegroundWindow();
+        DWORD pid = 0;
+        if (!target || !GetWindowThreadProcessId(target, &pid) ||
+            pid != GetCurrentProcessId() || IsIconic(target) || !IsWindowVisible(target) ||
+            ULONG_PTR(GetPropW(target, L"Aero7Ultimate.Mode")) != 1 ||
+            (GetWindowLongPtrW(target, GWL_EXSTYLE) & WS_EX_TOPMOST)) return false;
+        RECT frame{};
+        POINT client{};
+        if (FAILED(DwmGetWindowAttribute(target, DWMWA_EXTENDED_FRAME_BOUNDS,
+                                         &frame, sizeof(frame))) ||
+            !ClientToScreen(target, &client)) return false;
+        POINT pos{frame.left+1, frame.top+1};
+        int w = frame.right-pos.x-1, h = client.y-pos.y;
+        if (w < 64 || w > 16384 || h < 8 || h > 256) return false;
+        if (!layer) {
+            layer = CreateWindowExW(WS_EX_LAYERED | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT |
+                                    WS_EX_TOOLWINDOW, L"STATIC", L"", WS_POPUP,
+                                    0,0,0,0,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
+            if (!layer) return false;
+        }
+        if (width != w || height != h) {
+            if (!PaintGlass(layer, pos, w, h)) return false;
+            width = w;
+            height = h;
+            last = pos;
+            Wh_Log(L"Aero7 reflection %dx%d intensity=%d", w, h, intensity);
+        }
+        HWND above = GetWindow(target, GW_HWNDPREV);
+        if (above == layer && IsWindowVisible(layer) && last.x == pos.x && last.y == pos.y)
+            return true;
+        if (above && (GetWindowLongPtrW(above, GWL_EXSTYLE) & WS_EX_TOPMOST))
+            above = HWND_TOP;
+        UINT flags = SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_NOSIZE;
+        if (above == layer) flags |= SWP_NOZORDER;
+        if (!SetWindowPos(layer, above, pos.x, pos.y, 0, 0, flags)) return false;
+        last = pos;
+        return true;
+    }
+};
+
 DWORD WINAPI Watch(void*) {
-    unsigned scans = 0;
-    do {
-        EnumWindows(Visit, FALSE);
-        if (++scans == 5) Wh_Log(L"Aero7 completed five window scans");
-    } while (WaitForSingleObject(stopEvent, 500) == WAIT_TIMEOUT);
+    SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    Reflection effect{};
+    ULONGLONG nextScan = 0;
+    while (WaitForSingleObject(stopEvent, 0) == WAIT_TIMEOUT) {
+        MSG msg;
+        while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE))
+            DispatchMessageW(&msg);
+        ULONGLONG now = GetTickCount64();
+        if (now >= nextScan) {
+            EnumWindows(Visit, FALSE);
+            nextScan = now + 500;
+        }
+        bool visible = useGlass && intensity && effect.Update();
+        if (!visible && effect.layer && IsWindowVisible(effect.layer))
+            ShowWindow(effect.layer, SW_HIDE);
+        MsgWaitForMultipleObjects(1, &stopEvent, FALSE, visible ? 16 : 150, QS_ALLINPUT);
+    }
+    if (effect.layer) DestroyWindow(effect.layer);
     return 0;
 }
 }
 
 BOOL Wh_ModInit() {
-    Wh_Log(L"Aero7 0.2.0 init pid=%lu", GetCurrentProcessId());
+    Wh_Log(L"Aero7 0.2.1 init pid=%lu", GetCurrentProcessId());
     useGlass = Wh_GetIntSetting(L"glass") != 0;
+    intensity = Wh_GetIntSetting(L"reflection");
+    if (intensity < 0) intensity = 0;
+    if (intensity > 100) intensity = 100;
     stopEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     if (!stopEvent) return FALSE;
     worker = CreateThread(nullptr, 0, Watch, nullptr, 0, nullptr);
