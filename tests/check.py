@@ -61,6 +61,17 @@ int main(){
     }
     assert(GlassPixel(0,0,534,31,100)==0);
     assert(GlassPixel(160,10,534,31,80)>GlassPixel(290,10,534,31,80));
+    // Bound horizontal channel changes outside the rounded corners.
+    for (int scale : {1, 2, 3}) {
+        int w=534*scale, h=30*scale;
+        for (int y=1; y<h-1; ++y) for (int x=h/4+1; x<w-h/4; ++x) {
+            DWORD left=GlassPixel(x-1,y,w,h,100), right=GlassPixel(x,y,w,h,100);
+            for (int shift : {0,8,16,24}) {
+                int delta=int((left>>shift)&255)-int((right>>shift)&255);
+                assert(delta>=-3 && delta<=3);
+            }
+        }
+    }
     auto before=values;
     useGlass=true;
     pid=2;Visit(1,0);pid=1;

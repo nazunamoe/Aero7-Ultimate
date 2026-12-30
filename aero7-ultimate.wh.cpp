@@ -2,7 +2,7 @@
 // @id              aero7-ultimate
 // @name            Aero7 Ultimate
 // @description     Acrylic title bar for Windows 11 22H2+ (winver preview)
-// @version         0.2.1
+// @version         0.2.2
 // @github          https://github.com/nazunamoe/Aero7-Ultimate
 // @include         winver.exe
 // @compilerOptions -ldwmapi -luser32 -lgdi32
@@ -115,23 +115,31 @@ int intensity;
 
 // Premultiplied BGRA for UpdateLayeredWindow. Soften over native text and X.
 DWORD GlassPixel(int x, int y, int w, int h, int power) {
-    int u = 1000 * x / w, v = 1000 * y / h;
-    int diagonal = u + 700 * y / w;
+    auto ease = [](double t) {
+        if (t <= 0) return 0.0;
+        if (t >= 1) return 1.0;
+        return t*t*(3 - 2*t);
+    };
+    double u = (x + 0.5) / w;
+    double v = (y + 0.5) / h;
+    double diagonal = u + 0.72 * (y - h*0.5) / w;
+    auto glow = [&](double center, double spread) {
+        double d = (diagonal - center) / spread;
+        return ease(1 - (d < 0 ? -d : d));
+    };
     int edge = x < w - 1 - x ? x : w - 1 - x;
     int radius = h / 4;
     if (edge < radius && y < radius &&
         (radius-edge)*(radius-edge) + (radius-y)*(radius-y) > radius*radius) return 0;
-    int light = v < 470 ? 140 - v / 4 : (v - 470) / 7;
-    if (diagonal >= 300 && diagonal < 415) light += (415-diagonal);
-    if (diagonal >= 433 && diagonal < 456) light += 85;
-    if (diagonal >= 675 && diagonal < 745) light += (745-diagonal);
-    if (light > 235) light = 235;
-    int r = 38 + light * 217 / 255, g = 148 + light * 107 / 255, b = 240;
-    int a = 102 + light / 3;
-    if (y == 0 || edge == 0) { r = g = b = 255; a = 190; }
-    else if (y == h-1) { r = 34; g = 99; b = 159; a = 145; }
-    else if (u < 260 || w-x <= 2*h) a /= 3;
-    a = a * power / 100;
+    // Broad, feathered highlights with continuous falloff across the caption.
+    double light = 125 * (1-ease(v/0.54)) + 45 * ease((v-0.46)/0.54)
+                 + 66 * glow(0.32, 0.145) + 34 * glow(0.73, 0.19);
+    int r = int(38 + light * 0.85), g = int(148 + light * 0.42), b = 240;
+    double coverage = ease((u-0.09)/0.27) * ease((w-x-0.8*h)/(3.3*h));
+    double opacity = (95 + light * 0.30) * (0.36 + 0.64 * coverage);
+    if (y == 0 || edge == 0) { r = g = b = 255; opacity = 190; }
+    else if (y == h-1) { r = 34; g = 99; b = 159; opacity = 145; }
+    int a = int(opacity * power / 100 + 0.5);
     return (DWORD(a) << 24) | ((r*a/255) << 16) | ((g*a/255) << 8) | (b*a/255);
 }
 
@@ -236,7 +244,7 @@ DWORD WINAPI Watch(void*) {
 }
 
 BOOL Wh_ModInit() {
-    Wh_Log(L"Aero7 0.2.1 init pid=%lu", GetCurrentProcessId());
+    Wh_Log(L"Aero7 0.2.2 init pid=%lu", GetCurrentProcessId());
     useGlass = Wh_GetIntSetting(L"glass") != 0;
     intensity = Wh_GetIntSetting(L"reflection");
     if (intensity < 0) intensity = 0;
